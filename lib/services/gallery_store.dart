@@ -1,28 +1,41 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:photo_manager/photo_manager.dart' hide PermissionState;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../data/seed_data.dart';
 import '../models/gallery_models.dart';
 
-class _HistorySnapshot {
+class _OverlaySnapshot {
   final String label;
   final String jsonState;
-  _HistorySnapshot(this.label, this.jsonState);
+  _OverlaySnapshot(this.label, this.jsonState);
+}
+
+class DeviceAlbumSummary {
+  final String name;
+  final int count;
+  final GalleryMedia? cover;
+  const DeviceAlbumSummary({required this.name, required this.count, this.cover});
 }
 
 class GalleryStore extends ChangeNotifier {
-  static const _storageKey = 'dgallery_mobile_v1';
+  static const _storageKey = 'dgallery_device_overlays_v1';
+  static const _maxAssetsPerAlbum = 250;
 
+  PermissionState permissionState = PermissionState.loading;
+  bool isScanning = false;
+  String? scanError;
+
+  List<GalleryMedia> items = [];
   List<PersonCluster> people = [];
-  List<GalleryPhoto> photos = [];
   List<PhotoAlbum> albums = [];
+  final Map<String, MediaOverlay> _overlays = {};
 
-  int currentTab = 0; // 0=Photos, 1=People, 2=Places, 3=Explore, 4=Albums
+  int currentTab = 0; // 0=Library, 1=People, 2=Places, 3=Explore, 4=Albums
   LibrarySection section = LibrarySection.all;
+  MediaTypeFilter mediaTypeFilter = MediaTypeFilter.all;
   GallerySort sort = GallerySort.newest;
   ActiveFilter filter = const ActiveFilter();
   String searchQuery = '';
@@ -30,12 +43,11 @@ class GalleryStore extends ChangeNotifier {
 
   final Set<String> selectedIds = {};
   List<String> lastResultIds = [];
-  final List<_HistorySnapshot> _history = [];
+  final List<_OverlaySnapshot> _history = [];
   final List<AgentMessage> messages = [];
   final ImagePicker _picker = ImagePicker();
 
   bool get canUndo => _history.isNotEmpty;
-  String? get lastUndoLabel => _history.isNotEmpty ? _history.last.label : null;
 
   static const _monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -47,66 +59,389 @@ class GalleryStore extends ChangeNotifier {
   static String formatShortDate(DateTime d) =>
       '${_monthNames[d.month - 1].substring(0, 3)} ${d.day}, ${d.year}';
 
-  Future<void> init() async {
+  static String formatTotalDuration(int totalSeconds) {
+    final h = totalSeconds ~/ 3600;
+    final m = (totalSeconds % 3600) ~/ 60;
+    final s = totalSeconds % 60;
+    if (h > 0) return '${h}h ${m}m';
+    if (m > 0) return '${m}m ${s}s';
+    return '${s}s';
+  }
+
+  /// Loads persisted user edits & scans internal device images/videos.
+  Future<void> init({bool autoScan = true}) async {
+    await _loadOverlays();
+    if (messages.isEmpty) seedWelcomeMessage();
+    if (autoScan) {
+      await scanDeviceMedia(requestPermission: true);
+    } else {
+      permissionState = PermissionState.granted;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _loadOverlays() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_storageKey);
       if (raw != null && raw.isNotEmpty) {
-        _restoreFromJson(raw);
-      } else {
-        _loadSeed();
+        _restoreOverlaysFromJson(raw);
       }
-    } catch (_) {
-      _loadSeed();
-    }
-    if (messages.isEmpty) seedWelcomeMessage();
-    notifyListeners();
+    } catch (_) {}
   }
 
-  void _loadSeed() {
-    people = SeedData.people();
-    photos = SeedData.photos();
-    albums = SeedData.albums();
+  String _serializeOverlays() {
+    final cleaned = <String, dynamic>{};
+    _overlays.forEach((k, v) {
+      if (!v.isDefault) cleaned[k] = v.toJson();
+    });
+    return jsonEncode({
+      'people': people.map((p) => p.toJson()).toList(),
+      'albums': albums.map((a) => a.toJson()).toList(),
+      'overlays': cleaned,
+    });
   }
 
-  String _serializeState() => jsonEncode({
-        'people': people.map((p) => p.toJson()).toList(),
-        'photos': photos.map((p) => p.toJson()).toList(),
-        'albums': albums.map((a) => a.toJson()).toList(),
-      });
-
-  void _restoreFromJson(String raw) {
+  void _restoreOverlaysFromJson(String raw) {
     final map = jsonDecode(raw) as Map<String, dynamic>;
-    people = (map['people'] as List)
+    people = (map['people'] as List? ?? const [])
         .map((e) => PersonCluster.fromJson(e as Map<String, dynamic>))
         .toList();
-    photos = (map['photos'] as List)
-        .map((e) => GalleryPhoto.fromJson(e as Map<String, dynamic>))
-        .toList();
-    albums = (map['albums'] as List)
+    albums = (map['albums'] as List? ?? const [])
         .map((e) => PhotoAlbum.fromJson(e as Map<String, dynamic>))
         .toList();
+    _overlays.clear();
+    final ov = map['overlays'] as Map<String, dynamic>? ?? const {};
+    ov.forEach((k, v) {
+      _overlays[k] = MediaOverlay.fromJson(v as Map<String, dynamic>);
+    });
+    _applyOverlaysToLoadedItems();
   }
+
+  void _applyOverlaysToLoadedItems() {
+    for (final m in items) {
+      final ov = _overlays[m.id];
+      if (ov != null) {
+        if (ov.customTitle != null && ov.customTitle!.isNotEmpty) m.title = ov.customTitle!;
+        m.favorite = ov.favorite;
+        m.archived = ov.archived;
+        m.trashed = ov.trashed;
+        m.tags
+          ..clear()
+          ..addAll(ov.tags);
+        m.personIds
+          ..clear()
+          ..addAll(ov.personIds);
+      } else {
+        m.favorite = false;
+        m.archived = false;
+        m.trashed = false;
+        m.tags.clear();
+        m.personIds.clear();
+      }
+    }
+  }
+
+  MediaOverlay _overlayFor(String id) => _overlays.putIfAbsent(id, () => MediaOverlay());
 
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, _serializeState());
+      await prefs.setString(_storageKey, _serializeOverlays());
     } catch (_) {}
   }
 
   void pushHistory(String label) {
-    _history.add(_HistorySnapshot(label, _serializeState()));
+    _history.add(_OverlaySnapshot(label, _serializeOverlays()));
     if (_history.length > 25) _history.removeAt(0);
   }
 
   String? undoLast() {
     if (_history.isEmpty) return null;
     final snap = _history.removeLast();
-    _restoreFromJson(snap.jsonState);
+    _restoreOverlaysFromJson(snap.jsonState);
     _persist();
     notifyListeners();
     return snap.label;
+  }
+
+  /// Scans internal device storage for ALL images and videos via PhotoManager.
+  Future<void> scanDeviceMedia({bool requestPermission = true}) async {
+    isScanning = true;
+    scanError = null;
+    notifyListeners();
+
+    try {
+      final perm = requestPermission
+          ? await PhotoManager.requestPermissionExtend(
+              requestOption: const PermissionRequestOption(
+                androidPermission: AndroidPermission(
+                  type: RequestType.common,
+                  mediaLocation: true,
+                ),
+              ),
+            )
+          : await PhotoManager.getPermissionState(
+              requestOption: const PermissionRequestOption(
+                androidPermission: AndroidPermission(
+                  type: RequestType.common,
+                  mediaLocation: true,
+                ),
+              ),
+            );
+
+      if (!perm.hasAccess) {
+        permissionState = PermissionState.denied;
+        isScanning = false;
+        notifyListeners();
+        return;
+      }
+
+      permissionState = perm.isAuth ? PermissionState.granted : PermissionState.limited;
+
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.common,
+        filterOption: FilterOptionGroup(
+          orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+        ),
+      );
+
+      final byId = <String, GalleryMedia>{};
+      final albumsById = <String, Set<String>>{};
+
+      for (final path in paths) {
+        final albumName = path.name.trim().isEmpty ? 'Internal Storage' : path.name.trim();
+        if (path.isAll) continue; // Prefer concrete device folder names first
+        final count = await path.assetCountAsync;
+        if (count == 0) continue;
+        final batch = await path.getAssetListPaged(page: 0, size: count.clamp(0, _maxAssetsPerAlbum));
+        for (final entity in batch) {
+          if (entity.type != AssetType.image && entity.type != AssetType.video) continue;
+          albumsById.putIfAbsent(entity.id, () => <String>{}).add(albumName);
+          if (!byId.containsKey(entity.id)) {
+            byId[entity.id] = _entityToMedia(entity, albumName);
+          }
+        }
+      }
+
+      // Include fallback from "All" path in case OS returned only the combined album
+      if (byId.isEmpty && paths.isNotEmpty) {
+        final allPath = paths.firstWhere((p) => p.isAll, orElse: () => paths.first);
+        final count = await allPath.assetCountAsync;
+        if (count > 0) {
+          final batch = await allPath.getAssetListPaged(page: 0, size: count.clamp(0, 400));
+          for (final entity in batch) {
+            if (entity.type != AssetType.image && entity.type != AssetType.video) continue;
+            final folder = (entity.relativePath ?? '').split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'Internal Storage';
+            albumsById.putIfAbsent(entity.id, () => <String>{}).add(folder);
+            byId[entity.id] = _entityToMedia(entity, folder);
+          }
+        }
+      }
+
+      // Merge album membership lists + user overlays
+      final loaded = <GalleryMedia>[];
+      byId.forEach((id, media) {
+        final folderList = albumsById[id]?.toList() ?? [media.deviceAlbum];
+        final ov = _overlays[id];
+        loaded.add(GalleryMedia(
+          id: media.id,
+          assetId: media.assetId,
+          assetEntity: media.assetEntity,
+          title: (ov?.customTitle != null && ov!.customTitle!.isNotEmpty) ? ov.customTitle! : media.title,
+          kind: media.kind,
+          durationSeconds: media.durationSeconds,
+          aspectRatio: media.aspectRatio,
+          date: media.date,
+          timeOfDay: media.timeOfDay,
+          season: media.season,
+          orientation: media.orientation,
+          deviceAlbum: media.deviceAlbum,
+          deviceAlbums: folderList,
+          place: media.place,
+          personIds: ov != null ? List<String>.from(ov.personIds) : [],
+          category: media.category,
+          tags: ov != null ? List<String>.from(ov.tags) : [],
+          favorite: ov?.favorite ?? false,
+          archived: ov?.archived ?? false,
+          trashed: ov?.trashed ?? false,
+          width: media.width,
+          height: media.height,
+          mimeType: media.mimeType,
+        ));
+      });
+
+      loaded.sort((a, b) => b.date.compareTo(a.date));
+      items = loaded;
+    } catch (e) {
+      scanError = e.toString();
+    } finally {
+      isScanning = false;
+      notifyListeners();
+    }
+  }
+
+  GalleryMedia _entityToMedia(AssetEntity entity, String folder) {
+    final isVideo = entity.type == AssetType.video;
+    final date = entity.createDateTime;
+    final h = date.hour;
+    final tod = (h >= 5 && h < 11)
+        ? 'Morning'
+        : (h >= 11 && h < 16)
+            ? 'Midday'
+            : (h >= 16 && h < 20)
+                ? 'Golden Hour'
+                : 'Night';
+    final mo = date.month;
+    final season = (mo >= 3 && mo <= 5)
+        ? 'Spring'
+        : (mo >= 6 && mo <= 8)
+            ? 'Summer'
+            : (mo >= 9 && mo <= 11)
+                ? 'Autumn'
+                : 'Winter';
+
+    final w = entity.width > 0 ? entity.width : 1;
+    final ht = entity.height > 0 ? entity.height : 1;
+    final ratio = w / ht;
+    final orientation = (ratio > 1.12)
+        ? 'Landscape'
+        : (ratio < 0.88)
+            ? 'Portrait'
+            : 'Square';
+
+    final rawTitle = (entity.title ?? '').trim();
+    final cleanTitle = rawTitle.isEmpty
+        ? (isVideo ? 'Video ${formatShortDate(date)}' : 'Photo ${formatShortDate(date)}')
+        : rawTitle.replaceAll(RegExp(r'\.[^.]+$'), '').replaceAll(RegExp(r'[_-]+'), ' ').trim();
+
+    final lowerFolder = folder.toLowerCase();
+    final lowerName = rawTitle.toLowerCase();
+    final category = isVideo
+        ? (lowerFolder.contains('screen') || lowerName.contains('screen') ? 'Recording' : 'Video')
+        : lowerFolder.contains('screenshot') || lowerName.contains('screenshot')
+            ? 'Screenshot'
+            : lowerFolder.contains('whatsapp')
+                ? 'WhatsApp'
+                : lowerFolder.contains('download')
+                    ? 'Download'
+                    : lowerFolder.contains('document') || lowerName.contains('scan') || lowerName.contains('receipt')
+                        ? 'Document'
+                        : lowerFolder.contains('camera') || lowerFolder.contains('dcim') || RegExp(r'^(img|pxl|dsc)').hasMatch(lowerName)
+                            ? 'Camera'
+                            : 'Photo';
+
+    final lat = entity.latitude;
+    final lng = entity.longitude;
+    final hasGps = lat != null && lng != null && (lat != 0 || lng != 0);
+
+    return GalleryMedia(
+      id: entity.id,
+      assetId: entity.id,
+      assetEntity: entity,
+      title: cleanTitle,
+      kind: isVideo ? MediaKind.video : MediaKind.image,
+      durationSeconds: isVideo ? entity.duration : 0,
+      aspectRatio: ratio.clamp(0.45, 2.2),
+      date: date,
+      timeOfDay: tod,
+      season: season,
+      orientation: orientation,
+      deviceAlbum: folder,
+      place: MediaPlace(
+        hasLocation: hasGps,
+        label: hasGps ? '${lat.toStringAsFixed(3)}°, ${lng.toStringAsFixed(3)}°' : folder,
+        lat: hasGps ? lat : null,
+        lng: hasGps ? lng : null,
+      ),
+      category: category,
+      width: entity.width,
+      height: entity.height,
+      mimeType: entity.mimeType,
+    );
+  }
+
+  Future<void> openAppSettings() => PhotoManager.openSetting();
+
+  /// Adds a single photo or video using system picker (great fallback for partial access).
+  Future<GalleryMedia?> importFromPicker({required bool isVideo, required ImageSource source}) async {
+    try {
+      final XFile? file = isVideo
+          ? await _picker.pickVideo(source: source)
+          : await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 88);
+      if (file == null) return null;
+
+      final now = DateTime.now();
+      final h = now.hour;
+      final tod = (h >= 5 && h < 11)
+          ? 'Morning'
+          : (h >= 11 && h < 16)
+              ? 'Midday'
+              : (h >= 16 && h < 20)
+                  ? 'Golden Hour'
+                  : 'Night';
+      final mo = now.month;
+      final season = (mo >= 3 && mo <= 5)
+          ? 'Spring'
+          : (mo >= 6 && mo <= 8)
+              ? 'Summer'
+              : (mo >= 9 && mo <= 11)
+                  ? 'Autumn'
+                  : 'Winter';
+
+      final cleanTitle = file.name
+          .replaceAll(RegExp(r'\.[^.]+$'), '')
+          .replaceAll(RegExp(r'[_-]+'), ' ')
+          .trim();
+
+      final media = GalleryMedia(
+        id: 'picked_${now.millisecondsSinceEpoch}',
+        localFilePath: file.path,
+        title: cleanTitle.isEmpty ? (isVideo ? 'Picked Video' : 'Picked Photo') : cleanTitle,
+        kind: isVideo ? MediaKind.video : MediaKind.image,
+        aspectRatio: 1.0,
+        date: now,
+        timeOfDay: tod,
+        season: season,
+        orientation: 'Square',
+        deviceAlbum: 'Picked',
+        deviceAlbums: const ['Picked'],
+        place: MediaPlace(hasLocation: false, label: 'Picked'),
+        category: isVideo ? 'Video' : 'Camera',
+        width: 0,
+        height: 0,
+      );
+      items.insert(0, media);
+      if (permissionState == PermissionState.denied) {
+        permissionState = PermissionState.limited;
+      }
+      section = LibrarySection.all;
+      filter = const ActiveFilter();
+      currentTab = 0;
+      notifyListeners();
+      return media;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Permanently removes trashed device assets from the phone (only after explicit user confirmation).
+  Future<int> deletePermanentlyFromDevice(List<String> ids) async {
+    final nativeIds = ids.where((id) => mediaById(id)?.assetId != null).toList();
+    if (nativeIds.isEmpty) return 0;
+    try {
+      final deleted = await PhotoManager.editor.deleteWithIds(nativeIds);
+      final delSet = deleted.toSet();
+      items.removeWhere((m) => delSet.contains(m.id));
+      for (final id in delSet) {
+        _overlays.remove(id);
+      }
+      await _persist();
+      notifyListeners();
+      return deleted.length;
+    } catch (_) {
+      return 0;
+    }
   }
 
   void seedWelcomeMessage() {
@@ -116,11 +451,11 @@ class GalleryStore extends ChangeNotifier {
         id: 'welcome',
         isUser: false,
         text:
-            'Hi! I\'m **DGallery Agent**. I know every face, place, time, season, color palette, object, mood, and EXIF detail in your gallery.\n\nAsk a question, filter photos, or tell me to organize & edit — every change supports one-tap **Undo**.',
+            'Hi! I\'m **DGallery Agent**. I read your real device **images & videos** — organized by time, folders, GPS locations, categories, tags, and people you label.\n\nTry asking a question, filtering, or organizing (with one-tap **Undo**):',
         actions: [
           AgentActionChip(label: 'Summarize gallery', type: 'prompt', payload: 'Summarize my gallery'),
-          AgentActionChip(label: 'Who appears most?', type: 'prompt', payload: 'Who appears most?'),
-          AgentActionChip(label: 'Maya at sunset', type: 'prompt', payload: 'Show Maya at sunset'),
+          AgentActionChip(label: 'Show videos', type: 'prompt', payload: 'Show videos'),
+          AgentActionChip(label: 'Show screenshots', type: 'prompt', payload: 'Show screenshots'),
         ],
       ),
     );
@@ -144,9 +479,9 @@ class GalleryStore extends ChangeNotifier {
     return null;
   }
 
-  GalleryPhoto? photoById(String id) {
-    for (final p in photos) {
-      if (p.id == id) return p;
+  GalleryMedia? mediaById(String id) {
+    for (final m in items) {
+      if (m.id == id) return m;
     }
     return null;
   }
@@ -158,107 +493,107 @@ class GalleryStore extends ChangeNotifier {
     return null;
   }
 
-  List<GalleryPhoto> get activePhotos =>
-      photos.where((p) => !p.trashed && !p.archived).toList();
+  List<GalleryMedia> get activeItems =>
+      items.where((m) => !m.trashed && !m.archived).toList();
 
-  List<GalleryPhoto> get filteredPhotos {
-    var list = photos.where((p) {
+  List<DeviceAlbumSummary> get deviceAlbums {
+    final map = <String, List<GalleryMedia>>{};
+    for (final m in activeItems) {
+      for (final folder in (m.deviceAlbums.isEmpty ? [m.deviceAlbum] : m.deviceAlbums)) {
+        map.putIfAbsent(folder, () => []).add(m);
+      }
+    }
+    final list = map.entries
+        .map((e) => DeviceAlbumSummary(name: e.key, count: e.value.length, cover: e.value.first))
+        .toList()
+      ..sort((a, b) => b.count.compareTo(a.count));
+    return list;
+  }
+
+  List<GalleryMedia> get filteredItems {
+    var list = items.where((m) {
       switch (section) {
         case LibrarySection.trash:
-          return p.trashed;
+          return m.trashed;
         case LibrarySection.archive:
-          return p.archived && !p.trashed;
+          return m.archived && !m.trashed;
         case LibrarySection.favorites:
-          return p.favorite && !p.trashed && !p.archived;
+          return m.favorite && !m.trashed && !m.archived;
         case LibrarySection.all:
-          return !p.trashed && !p.archived;
+          return !m.trashed && !m.archived;
       }
     }).toList();
 
+    if (mediaTypeFilter == MediaTypeFilter.photos) {
+      list = list.where((m) => !m.isVideo).toList();
+    } else if (mediaTypeFilter == MediaTypeFilter.videos) {
+      list = list.where((m) => m.isVideo).toList();
+    }
+
     final f = filter;
-    if (f.photoIds != null) {
-      final set = f.photoIds!.toSet();
-      list = list.where((p) => set.contains(p.id)).toList();
+    if (f.mediaIds != null) {
+      final set = f.mediaIds!.toSet();
+      list = list.where((m) => set.contains(m.id)).toList();
     }
     if (f.personId != null) {
-      list = list.where((p) => p.faces.any((fc) => fc.personId == f.personId)).toList();
+      list = list.where((m) => m.personIds.contains(f.personId)).toList();
     }
     if (f.personIds != null && f.personIds!.isNotEmpty) {
-      list = list
-          .where((p) => f.personIds!.every((pid) => p.faces.any((fc) => fc.personId == pid)))
-          .toList();
+      list = list.where((m) => f.personIds!.every(m.personIds.contains)).toList();
     }
-    if (f.place != null) {
-      final pl = f.place!.toLowerCase();
-      list = list
-          .where((p) => p.place.city.toLowerCase() == pl || p.place.venue.toLowerCase().contains(pl))
-          .toList();
-    }
-    if (f.country != null) {
-      final co = f.country!.toLowerCase();
-      list = list.where((p) => p.place.country.toLowerCase() == co).toList();
+    if (f.deviceAlbum != null) {
+      final d = f.deviceAlbum!.toLowerCase();
+      list = list.where((m) => m.deviceAlbum.toLowerCase() == d || m.deviceAlbums.any((a) => a.toLowerCase() == d)).toList();
     }
     if (f.timeOfDay != null) {
-      list = list.where((p) => p.timeOfDay.toLowerCase() == f.timeOfDay!.toLowerCase()).toList();
+      list = list.where((m) => m.timeOfDay.toLowerCase() == f.timeOfDay!.toLowerCase()).toList();
     }
     if (f.season != null) {
-      list = list.where((p) => p.season.toLowerCase() == f.season!.toLowerCase()).toList();
+      list = list.where((m) => m.season.toLowerCase() == f.season!.toLowerCase()).toList();
+    }
+    if (f.year != null) {
+      list = list.where((m) => m.date.year.toString() == f.year).toList();
     }
     if (f.monthLabel != null) {
-      list = list.where((p) => formatMonthYear(p.date) == f.monthLabel).toList();
-    }
-    if (f.scene != null) {
-      list = list.where((p) => p.scene.toLowerCase() == f.scene!.toLowerCase()).toList();
-    }
-    if (f.object != null) {
-      final ob = f.object!.toLowerCase();
-      list = list.where((p) => p.objects.any((o) => o.toLowerCase().contains(ob))).toList();
-    }
-    if (f.mood != null) {
-      list = list.where((p) => p.mood.toLowerCase() == f.mood!.toLowerCase()).toList();
-    }
-    if (f.colorFamily != null) {
-      list = list.where((p) => p.colorFamily.toLowerCase() == f.colorFamily!.toLowerCase()).toList();
+      list = list.where((m) => formatMonthYear(m.date) == f.monthLabel).toList();
     }
     if (f.category != null) {
-      list = list.where((p) => p.category.toLowerCase() == f.category!.toLowerCase()).toList();
+      list = list.where((m) => m.category.toLowerCase() == f.category!.toLowerCase()).toList();
     }
-    if (f.qualityFlag != null) {
-      final qf = f.qualityFlag!.toLowerCase();
-      list = list.where((p) => p.qualityFlags.any((x) => x.toLowerCase().contains(qf))).toList();
+    if (f.orientation != null) {
+      list = list.where((m) => m.orientation.toLowerCase() == f.orientation!.toLowerCase()).toList();
     }
-    if (f.camera != null) {
-      list = list.where((p) => p.exif.camera.toLowerCase() == f.camera!.toLowerCase()).toList();
+    if (f.tag != null) {
+      final tg = f.tag!.toLowerCase();
+      list = list.where((m) => m.tags.any((t) => t.toLowerCase() == tg)).toList();
+    }
+    if (f.gpsOnly == true) {
+      list = list.where((m) => m.place.hasLocation).toList();
     }
     if (f.albumId != null) {
       final alb = albumById(f.albumId!);
-      final set = alb?.photoIds.toSet() ?? {};
-      list = list.where((p) => set.contains(p.id)).toList();
+      final set = alb?.mediaIds.toSet() ?? {};
+      list = list.where((m) => set.contains(m.id)).toList();
     }
 
     final q = searchQuery.trim().toLowerCase();
     if (q.isNotEmpty) {
       final terms = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-      list = list.where((p) {
-        final names = p.faces.map((fc) => personById(fc.personId)?.name ?? '').join(' ');
+      list = list.where((m) {
+        final names = m.personIds.map((pid) => personById(pid)?.name ?? '').join(' ');
         final hay = [
-          p.title,
-          p.caption,
-          p.scene,
-          p.category,
-          p.mood,
-          p.colorFamily,
-          p.timeOfDay,
-          p.season,
-          p.place.city,
-          p.place.country,
-          p.place.venue,
-          p.objects.join(' '),
-          p.tags.join(' '),
-          p.exif.camera,
+          m.title,
+          m.isVideo ? 'video clip movie' : 'photo image',
+          m.category,
+          m.deviceAlbum,
+          m.deviceAlbums.join(' '),
+          m.timeOfDay,
+          m.season,
+          m.orientation,
+          m.tags.join(' '),
           names,
-          formatMonthYear(p.date),
-          p.date.year.toString(),
+          formatMonthYear(m.date),
+          m.date.year.toString(),
         ].join(' ').toLowerCase();
         return terms.every(hay.contains);
       }).toList();
@@ -268,10 +603,10 @@ class GalleryStore extends ChangeNotifier {
       switch (sort) {
         case GallerySort.oldest:
           return a.date.compareTo(b.date);
-        case GallerySort.quality:
-          return b.qualityScore.compareTo(a.qualityScore);
         case GallerySort.title:
           return a.title.compareTo(b.title);
+        case GallerySort.duration:
+          return b.durationSeconds.compareTo(a.durationSeconds);
         case GallerySort.newest:
           return b.date.compareTo(a.date);
       }
@@ -286,9 +621,15 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setMediaTypeFilter(MediaTypeFilter next) {
+    mediaTypeFilter = next;
+    notifyListeners();
+  }
+
   void openSection(LibrarySection sec) {
     section = sec;
     filter = const ActiveFilter();
+    mediaTypeFilter = MediaTypeFilter.all;
     selectedIds.clear();
     currentTab = 0;
     notifyListeners();
@@ -304,6 +645,7 @@ class GalleryStore extends ChangeNotifier {
 
   void clearFilters() {
     filter = const ActiveFilter();
+    mediaTypeFilter = MediaTypeFilter.all;
     searchQuery = '';
     section = LibrarySection.all;
     notifyListeners();
@@ -325,7 +667,7 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Mutations (all undoable + persisted)
+  // Mutations (virtual overlays — never alter original files without explicit delete confirmation)
   void toggleSelect(String id) {
     if (selectedIds.contains(id)) {
       selectedIds.remove(id);
@@ -341,79 +683,133 @@ class GalleryStore extends ChangeNotifier {
   }
 
   void toggleFavorite(String id) {
-    final p = photoById(id);
-    if (p == null) return;
-    pushHistory('Toggle favorite "${p.title}"');
-    p.favorite = !p.favorite;
+    final m = mediaById(id);
+    if (m == null) return;
+    pushHistory('Toggle favorite "${m.title}"');
+    m.favorite = !m.favorite;
+    _overlayFor(id).favorite = m.favorite;
     _persist();
     notifyListeners();
   }
 
   void toggleArchive(String id) {
-    final p = photoById(id);
-    if (p == null) return;
-    pushHistory('${p.archived ? 'Unarchive' : 'Archive'} "${p.title}"');
-    p.archived = !p.archived;
+    final m = mediaById(id);
+    if (m == null) return;
+    pushHistory('${m.archived ? 'Unarchive' : 'Archive'} "${m.title}"');
+    m.archived = !m.archived;
+    _overlayFor(id).archived = m.archived;
     _persist();
     notifyListeners();
   }
 
   void toggleTrash(String id) {
-    final p = photoById(id);
-    if (p == null) return;
-    pushHistory('${p.trashed ? 'Restore' : 'Trash'} "${p.title}"');
-    p.trashed = !p.trashed;
-    if (p.trashed) p.archived = false;
+    final m = mediaById(id);
+    if (m == null) return;
+    pushHistory('${m.trashed ? 'Restore' : 'Trash'} "${m.title}"');
+    m.trashed = !m.trashed;
+    if (m.trashed) m.archived = false;
+    final ov = _overlayFor(id);
+    ov.trashed = m.trashed;
+    ov.archived = m.archived;
     _persist();
     notifyListeners();
   }
 
-  void renamePhoto(String id, String title) {
-    final p = photoById(id);
+  void renameMedia(String id, String title) {
+    final m = mediaById(id);
     final t = title.trim();
-    if (p == null || t.isEmpty) return;
-    pushHistory('Rename photo');
-    p.title = t;
+    if (m == null || t.isEmpty) return;
+    pushHistory('Rename "${m.title}"');
+    m.title = t;
+    _overlayFor(id).customTitle = t;
     _persist();
     notifyListeners();
   }
 
   void addTag(String id, String tag) {
-    final p = photoById(id);
+    final m = mediaById(id);
     final t = tag.trim().toLowerCase().replaceAll('#', '');
-    if (p == null || t.isEmpty || p.tags.contains(t)) return;
+    if (m == null || t.isEmpty || m.tags.contains(t)) return;
     pushHistory('Add tag #$t');
-    p.tags.add(t);
+    m.tags.add(t);
+    _overlayFor(id).tags = List<String>.from(m.tags);
     _persist();
     notifyListeners();
   }
 
   void removeTag(String id, String tag) {
-    final p = photoById(id);
-    if (p == null) return;
+    final m = mediaById(id);
+    if (m == null) return;
     pushHistory('Remove tag #$tag');
-    p.tags.remove(tag);
+    m.tags.remove(tag);
+    _overlayFor(id).tags = List<String>.from(m.tags);
     _persist();
     notifyListeners();
+  }
+
+  PersonCluster createPerson(String name, {GalleryMedia? cover}) {
+    final n = name.trim();
+    pushHistory('Add person "$n"');
+    final person = PersonCluster(
+      id: 'per_${DateTime.now().millisecondsSinceEpoch}',
+      name: n,
+      coverAssetId: cover?.assetId,
+      coverFilePath: cover?.localFilePath,
+    );
+    people.add(person);
+    _persist();
+    notifyListeners();
+    return person;
   }
 
   void renamePerson(String pid, String newName) {
     final person = personById(pid);
     final n = newName.trim();
     if (person == null || n.isEmpty) return;
-    pushHistory('Rename ${person.name} to $n');
+    pushHistory('Rename "${person.name}" to "$n"');
     person.name = n;
-    person.unnamed = false;
     _persist();
     notifyListeners();
   }
 
-  void togglePhotoInAlbum(String pid, String albId, bool include) {
+  void deletePerson(String pid) {
+    final person = personById(pid);
+    if (person == null) return;
+    pushHistory('Delete person "${person.name}"');
+    people.removeWhere((p) => p.id == pid);
+    for (final m in items) {
+      if (m.personIds.remove(pid)) {
+        _overlayFor(m.id).personIds = List<String>.from(m.personIds);
+      }
+    }
+    _persist();
+    notifyListeners();
+  }
+
+  void togglePersonOnMedia(String mediaId, String personId, bool assign) {
+    final m = mediaById(mediaId);
+    if (m == null) return;
+    pushHistory('Update people tag');
+    if (assign && !m.personIds.contains(personId)) {
+      m.personIds.add(personId);
+      final person = personById(personId);
+      if (person != null && person.coverAssetId == null && person.coverFilePath == null) {
+        person.coverAssetId = m.assetId;
+        person.coverFilePath = m.localFilePath;
+      }
+    }
+    if (!assign) m.personIds.remove(personId);
+    _overlayFor(mediaId).personIds = List<String>.from(m.personIds);
+    _persist();
+    notifyListeners();
+  }
+
+  void toggleMediaInAlbum(String mediaId, String albId, bool include) {
     final alb = albumById(albId);
     if (alb == null) return;
     pushHistory('Update album "${alb.name}"');
-    if (include && !alb.photoIds.contains(pid)) alb.photoIds.add(pid);
-    if (!include) alb.photoIds.remove(pid);
+    if (include && !alb.mediaIds.contains(mediaId)) alb.mediaIds.add(mediaId);
+    if (!include) alb.mediaIds.remove(mediaId);
     _persist();
     notifyListeners();
   }
@@ -426,7 +822,7 @@ class GalleryStore extends ChangeNotifier {
       id: 'alb_${DateTime.now().millisecondsSinceEpoch}',
       name: n,
       desc: desc.trim(),
-      photoIds: List<String>.from(initialIds),
+      mediaIds: List<String>.from(initialIds),
     ));
     selectedIds.clear();
     _persist();
@@ -445,10 +841,13 @@ class GalleryStore extends ChangeNotifier {
 
   void bulkFavorite() {
     if (selectedIds.isEmpty) return;
-    pushHistory('Favorite ${selectedIds.length} photo(s)');
+    pushHistory('Favorite ${selectedIds.length} item(s)');
     for (final id in selectedIds) {
-      final p = photoById(id);
-      if (p != null) p.favorite = true;
+      final m = mediaById(id);
+      if (m != null) {
+        m.favorite = true;
+        _overlayFor(id).favorite = true;
+      }
     }
     selectedIds.clear();
     _persist();
@@ -457,10 +856,13 @@ class GalleryStore extends ChangeNotifier {
 
   void bulkArchive() {
     if (selectedIds.isEmpty) return;
-    pushHistory('Archive ${selectedIds.length} photo(s)');
+    pushHistory('Archive ${selectedIds.length} item(s)');
     for (final id in selectedIds) {
-      final p = photoById(id);
-      if (p != null) p.archived = !p.archived;
+      final m = mediaById(id);
+      if (m != null) {
+        m.archived = !m.archived;
+        _overlayFor(id).archived = m.archived;
+      }
     }
     selectedIds.clear();
     _persist();
@@ -470,10 +872,18 @@ class GalleryStore extends ChangeNotifier {
   void bulkTrash() {
     if (selectedIds.isEmpty) return;
     final restoring = section == LibrarySection.trash;
-    pushHistory('${restoring ? 'Restore' : 'Trash'} ${selectedIds.length} photo(s)');
+    pushHistory('${restoring ? 'Restore' : 'Trash'} ${selectedIds.length} item(s)');
     for (final id in selectedIds) {
-      final p = photoById(id);
-      if (p != null) p.trashed = !restoring;
+      final m = mediaById(id);
+      if (m != null) {
+        m.trashed = !restoring;
+        final ov = _overlayFor(id);
+        ov.trashed = m.trashed;
+        if (m.trashed) {
+          m.archived = false;
+          ov.archived = false;
+        }
+      }
     }
     selectedIds.clear();
     _persist();
@@ -482,137 +892,28 @@ class GalleryStore extends ChangeNotifier {
 
   void restoreAllTrash() {
     pushHistory('Restore all trash');
-    for (final p in photos) {
-      p.trashed = false;
+    for (final m in items) {
+      if (m.trashed) {
+        m.trashed = false;
+        _overlayFor(m.id).trashed = false;
+      }
     }
     section = LibrarySection.all;
     _persist();
     notifyListeners();
   }
 
-  void emptyTrash() {
-    pushHistory('Empty trash');
-    photos.removeWhere((p) => p.trashed);
-    _persist();
-    notifyListeners();
-  }
-
-  void resetDemoData() {
-    pushHistory('Reset demo library');
-    _loadSeed();
-    filter = const ActiveFilter();
-    section = LibrarySection.all;
-    searchQuery = '';
-    selectedIds.clear();
-    _persist();
-    notifyListeners();
-  }
-
-  void notifyChanged() {
-    _persist();
-    notifyListeners();
-  }
-
-  /// Imports a photo from the device gallery or camera and auto-categorizes it locally.
-  Future<GalleryPhoto?> importFromDevice(ImageSource source) async {
-    try {
-      final XFile? file = await _picker.pickImage(source: source, maxWidth: 1280, imageQuality: 85);
-      if (file == null) return null;
-
-      final bytes = await File(file.path).length();
-      final now = DateTime.now();
-      final mo = now.month;
-      final season = (mo >= 3 && mo <= 5)
-          ? 'Spring'
-          : (mo >= 6 && mo <= 8)
-              ? 'Summer'
-              : (mo >= 9 && mo <= 11)
-                  ? 'Autumn'
-                  : 'Winter';
-      final h = now.hour;
-      final tod = (h >= 5 && h < 11)
-          ? 'Morning'
-          : (h >= 11 && h < 16)
-              ? 'Midday'
-              : (h >= 16 && h < 20)
-                  ? 'Golden Hour'
-                  : 'Night';
-
-      final lower = file.name.toLowerCase();
-      final category = RegExp(r'doc|receipt|scan|screen|note').hasMatch(lower)
-          ? 'Document'
-          : RegExp(r'food|meal|coffee|dinner|lunch').hasMatch(lower)
-              ? 'Food'
-              : RegExp(r'dog|cat|pet').hasMatch(lower)
-                  ? 'Pets'
-                  : source == ImageSource.camera
-                      ? 'Camera'
-                      : 'Travel';
-
-      final cleanTitle = file.name
-          .replaceAll(RegExp(r'\.[^.]+$'), '')
-          .replaceAll(RegExp(r'[-_]+'), ' ')
-          .trim();
-
-      pushHistory('Import photo');
-      final photo = GalleryPhoto(
-        id: 'ph_imp_${now.millisecondsSinceEpoch}',
-        title: cleanTitle.isEmpty ? 'Imported Photo' : cleanTitle,
-        path: file.path,
-        isLocalFile: true,
-        aspectRatio: 1.0,
-        date: now,
-        timeOfDay: tod,
-        season: season,
-        place: PhotoPlace(
-          city: 'Current Device',
-          country: 'Local Import',
-          venue: source == ImageSource.camera ? 'Captured via Camera' : 'Photo Library',
-          lat: 19.076,
-          lng: 72.8777,
-          mapX: 66,
-          mapY: 47,
-        ),
-        faces: const [],
-        scene: tod == 'Night' ? 'Night Sky' : 'Outdoor',
-        category: category,
-        objects: const ['imported photo'],
-        mood: tod == 'Golden Hour' ? 'Cozy' : 'Joyful',
-        colorFamily: tod == 'Golden Hour' ? 'Warm Amber' : 'Neutral Linen',
-        palette: const ['#b8afa1', '#7d7569', '#4f4a42', '#262320'],
-        tags: ['imported', season.toLowerCase()],
-        caption: 'Imported from device and auto-tagged with time of day ($tod) and season ($season).',
-        qualityScore: 88,
-        qualityFlags: const ['Imported', 'Sharp'],
-        width: 1080,
-        height: 1080,
-        sizeMb: double.parse((bytes / (1024 * 1024)).clamp(0.1, 99.0).toStringAsFixed(2)),
-        exif: PhotoExif(
-          camera: source == ImageSource.camera ? 'Device Camera' : 'Device Gallery',
-          lens: 'Auto',
-          aperture: '—',
-          shutter: '—',
-          iso: 0,
-        ),
-      );
-
-      photos.insert(0, photo);
-      section = LibrarySection.all;
-      filter = const ActiveFilter();
-      currentTab = 0;
-      _persist();
-      addMessage(AgentMessage(
-        id: 'm_${now.millisecondsSinceEpoch}',
-        isUser: false,
-        text: 'Imported **${photo.title}** and auto-categorized it under **${photo.category}**, **$tod**, and **$season**.',
-        receipt: 'Added "${photo.title}"',
-        canUndo: true,
-        previewIds: [photo.id],
-      ));
-      notifyListeners();
-      return photo;
-    } catch (_) {
-      return null;
+  void syncOverlaysFromItems() {
+    for (final m in items) {
+      final ov = _overlayFor(m.id);
+      ov.customTitle = m.title;
+      ov.favorite = m.favorite;
+      ov.archived = m.archived;
+      ov.trashed = m.trashed;
+      ov.tags = List<String>.from(m.tags);
+      ov.personIds = List<String>.from(m.personIds);
     }
+    _persist();
+    notifyListeners();
   }
 }

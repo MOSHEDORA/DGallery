@@ -28,16 +28,16 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
     super.dispose();
   }
 
-  void _openPhoto(String photoId, [List<String>? customPool]) {
-    final pool = customPool ?? store.filteredPhotos.map((p) => p.id).toList();
-    final idx = pool.indexOf(photoId);
-    final finalPool = idx >= 0 ? pool : [photoId];
+  void _openMedia(String id, [List<String>? customPool]) {
+    final pool = customPool ?? store.filteredItems.map((m) => m.id).toList();
+    final idx = pool.indexOf(id);
+    final finalPool = idx >= 0 ? pool : [id];
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PhotoDetailScreen(
           store: store,
-          photoIds: finalPool,
+          mediaIds: finalPool,
           initialIndex: idx >= 0 ? idx : 0,
           onAskAgent: (prompt) => _openAgent(initialPrompt: prompt),
         ),
@@ -49,8 +49,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
     AgentSheet.show(
       context,
       store: store,
-      onInspectPhoto: (id) => _openPhoto(id, store.photos.map((p) => p.id).toList()),
-      onRenamePerson: _showRenamePersonDialog,
+      onInspectMedia: (id) => _openMedia(id, store.items.map((m) => m.id).toList()),
       initialPrompt: initialPrompt,
     );
   }
@@ -60,28 +59,44 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Pick from Gallery'),
-                subtitle: const Text('Auto-tags time of day, season & category'),
+                title: const Text('Pick Photo'),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  final added = await store.importFromDevice(ImageSource.gallery);
-                  if (mounted && added != null) _snack('Imported "${added.title}"');
+                  final added = await store.importFromPicker(isVideo: false, source: ImageSource.gallery);
+                  if (mounted && added != null) _snack('Added "${added.title}"');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.video_library_outlined),
+                title: const Text('Pick Video'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final added = await store.importFromPicker(isVideo: true, source: ImageSource.gallery);
+                  if (mounted && added != null) _snack('Added video "${added.title}"');
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.photo_camera_outlined),
-                title: const Text('Take a Photo'),
-                subtitle: const Text('Capture & analyze immediately'),
+                title: const Text('Take Photo'),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  final added = await store.importFromDevice(ImageSource.camera);
+                  final added = await store.importFromPicker(isVideo: false, source: ImageSource.camera);
                   if (mounted && added != null) _snack('Captured "${added.title}"');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.videocam_outlined),
+                title: const Text('Record Video'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final added = await store.importFromPicker(isVideo: true, source: ImageSource.camera);
+                  if (mounted && added != null) _snack('Recorded "${added.title}"');
                 },
               ),
             ],
@@ -91,44 +106,35 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
     );
   }
 
-  void _showRenamePersonDialog(String personId) {
-    final person = store.personById(personId);
-    if (person == null) return;
-    final ctrl = TextEditingController(text: person.unnamed ? '' : person.name);
+  void _showAddOrRenamePersonDialog({PersonCluster? existing}) {
+    final ctrl = TextEditingController(text: existing?.name ?? '');
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Name Face Cluster'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipOval(
-              child: SizedBox(
-                width: 72,
-                height: 72,
-                child: DGalleryImage(path: person.avatarPath, isLocalFile: person.isLocalAvatar),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Full name',
-                hintText: 'e.g. Kenji Sato',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
+        title: Text(existing == null ? 'Add Person' : 'Rename Person'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            hintText: 'e.g. Mom, Rahul, Maya',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
             onPressed: () {
-              if (ctrl.text.trim().isNotEmpty) {
-                store.renamePerson(personId, ctrl.text);
+              final name = ctrl.text.trim();
+              if (name.isNotEmpty) {
+                if (existing == null) {
+                  store.createPerson(name);
+                  _snack('Added "$name"');
+                } else {
+                  store.renamePerson(existing.id, name);
+                  _snack('Renamed to "$name"');
+                }
                 Navigator.pop(ctx);
-                _snack('Renamed face to "${ctrl.text.trim()}"');
               }
             },
             child: const Text('Save'),
@@ -177,6 +183,28 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
     );
   }
 
+  Future<void> _confirmDeleteTrashFromDevice(List<GalleryMedia> trashed) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete from device?'),
+        content: Text('This will ask your phone to permanently delete ${trashed.length} item(s) from internal storage.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Permanently'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final count = await store.deletePermanentlyFromDevice(trashed.map((e) => e.id).toList());
+      if (mounted) _snack('Deleted $count item(s) from device');
+    }
+  }
+
   void _snack(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -192,15 +220,16 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
   String _appBarTitle() {
     switch (store.currentTab) {
       case 1:
-        return 'People & Faces';
+        return 'People';
       case 2:
         return 'Places & Map';
       case 3:
         return 'Explore';
       case 4:
-        return 'Albums & Library';
+        return 'Albums';
       default:
         if (store.filter.albumId != null) return store.albumById(store.filter.albumId!)?.name ?? 'Album';
+        if (store.filter.deviceAlbum != null) return store.filter.deviceAlbum!;
         switch (store.section) {
           case LibrarySection.favorites:
             return 'Favorites';
@@ -221,7 +250,6 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
       builder: (context, _) {
         final scheme = Theme.of(context).colorScheme;
         final isSelecting = store.selectedIds.isNotEmpty;
-        final unnamedCount = store.people.where((p) => p.unnamed).length;
 
         return Scaffold(
           appBar: isSelecting
@@ -266,13 +294,13 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                           controller: _searchCtrl,
                           autofocus: true,
                           decoration: const InputDecoration(
-                            hintText: 'Search faces, places, objects, colors…',
+                            hintText: 'Search photos, videos, folders, tags…',
                             border: InputBorder.none,
                           ),
                           onChanged: store.setSearch,
                           onSubmitted: (val) {
                             final q = val.trim();
-                            if (RegExp(r'\b(rename|favorite|create|delete|trash|move|add|archive|tag|who|how many|when|where|summarize|stats|undo)\b', caseSensitive: false).hasMatch(q)) {
+                            if (RegExp(r'\b(show|favorite|create|delete|trash|tag|how many|when|summarize|rescan|undo)\b', caseSensitive: false).hasMatch(q)) {
                               _searchCtrl.clear();
                               store.setSearch('');
                               setState(() => _showSearch = false);
@@ -282,24 +310,17 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                         )
                       : Row(
                           children: [
-                            if (store.currentTab == 0 && store.section == LibrarySection.all && store.filter.albumId == null) ...[
+                            if (store.currentTab == 0 && store.section == LibrarySection.all && store.filter.albumId == null && store.filter.deviceAlbum == null) ...[
                               Container(
                                 width: 30,
                                 height: 30,
-                                decoration: BoxDecoration(
-                                  color: scheme.primary,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
+                                decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(9)),
                                 child: Icon(Icons.auto_awesome, color: scheme.onPrimary, size: 17),
                               ),
                               const SizedBox(width: 9),
                             ],
                             Flexible(
-                              child: Text(
-                                _appBarTitle(),
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
+                              child: Text(_appBarTitle(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
                             ),
                           ],
                         ),
@@ -316,46 +337,53 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                       },
                     ),
                     IconButton(
-                      tooltip: 'Import photo',
+                      tooltip: 'Add / Capture',
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                       onPressed: _showImportSheet,
                     ),
                     if (store.currentTab == 0)
                       PopupMenuButton<GallerySort>(
-                        tooltip: 'Sort & grid',
-                        icon: const Icon(Icons.tune),
+                        tooltip: 'Sort',
+                        icon: const Icon(Icons.sort),
                         onSelected: store.setSort,
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(value: GallerySort.newest, child: Text('Newest first')),
-                          const PopupMenuItem(value: GallerySort.oldest, child: Text('Oldest first')),
-                          const PopupMenuItem(value: GallerySort.quality, child: Text('Highest quality')),
-                          const PopupMenuItem(value: GallerySort.title, child: Text('Title A–Z')),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: GallerySort.newest, child: Text('Newest first')),
+                          PopupMenuItem(value: GallerySort.oldest, child: Text('Oldest first')),
+                          PopupMenuItem(value: GallerySort.duration, child: Text('Longest videos')),
+                          PopupMenuItem(value: GallerySort.title, child: Text('Name A–Z')),
                         ],
                       ),
                   ],
                 ),
-          body: IndexedStack(
-            index: store.currentTab,
-            children: [
-              _PhotosTab(
-                store: store,
-                onOpenPhoto: _openPhoto,
-                onShowImport: _showImportSheet,
-              ),
-              _PeopleTab(
-                store: store,
-                onRenamePerson: _showRenamePersonDialog,
-                onAskAgent: (prompt) => _openAgent(initialPrompt: prompt),
-              ),
-              _PlacesTab(store: store),
-              _ExploreTab(store: store),
-              _AlbumsTab(
-                store: store,
-                onCreateAlbum: () => _showCreateAlbumDialog(),
-                onSnack: _snack,
-              ),
-            ],
-          ),
+          body: store.permissionState == PermissionState.denied && store.items.isEmpty
+              ? _PermissionDeniedView(
+                  onGrant: () => store.scanDeviceMedia(requestPermission: true),
+                  onSettings: store.openAppSettings,
+                  onPick: _showImportSheet,
+                )
+              : IndexedStack(
+                  index: store.currentTab,
+                  children: [
+                    _LibraryTab(
+                      store: store,
+                      onOpenMedia: _openMedia,
+                      onShowImport: _showImportSheet,
+                      onDeletePermanent: _confirmDeleteTrashFromDevice,
+                    ),
+                    _PeopleTab(
+                      store: store,
+                      onAddPerson: () => _showAddOrRenamePersonDialog(),
+                      onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p),
+                    ),
+                    _PlacesTab(store: store),
+                    _ExploreTab(store: store),
+                    _AlbumsTab(
+                      store: store,
+                      onCreateAlbum: () => _showCreateAlbumDialog(),
+                      onSnack: _snack,
+                    ),
+                  ],
+                ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: _openAgent,
             icon: const Icon(Icons.auto_awesome),
@@ -364,20 +392,12 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
           bottomNavigationBar: NavigationBar(
             selectedIndex: store.currentTab,
             onDestinationSelected: store.setTab,
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.photo_library_outlined), selectedIcon: Icon(Icons.photo_library), label: 'Photos'),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: unnamedCount > 0,
-                  label: Text('$unnamedCount'),
-                  child: const Icon(Icons.people_outline),
-                ),
-                selectedIcon: const Icon(Icons.people),
-                label: 'People',
-              ),
-              const NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Places'),
-              const NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: 'Explore'),
-              const NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Albums'),
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.photo_library_outlined), selectedIcon: Icon(Icons.photo_library), label: 'Library'),
+              NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'People'),
+              NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Places'),
+              NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: 'Explore'),
+              NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Albums'),
             ],
           ),
         );
@@ -386,58 +406,184 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
   }
 }
 
+class _PermissionDeniedView extends StatelessWidget {
+  final VoidCallback onGrant;
+  final VoidCallback onSettings;
+  final VoidCallback onPick;
+
+  const _PermissionDeniedView({required this.onGrant, required this.onSettings, required this.onPick});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Icon(Icons.perm_media_outlined, size: 36, color: scheme.primary),
+            ),
+            const SizedBox(height: 18),
+            Text('Access Your Photos & Videos', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            Text(
+              'DGallery uses your phone\'s real internal images and videos — no dummy data. Grant permission to organize them automatically.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
+            ),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onGrant,
+                icon: const Icon(Icons.lock_open_rounded),
+                label: const Text('Grant Access'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                TextButton(onPressed: onSettings, child: const Text('Open App Settings')),
+                TextButton(onPressed: onPick, child: const Text('Pick Manually')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // =========================================================================
-// TAB 0: PHOTOS TIMELINE
+// TAB 0: LIBRARY (REAL IMAGES + VIDEOS)
 // =========================================================================
-class _PhotosTab extends StatelessWidget {
+class _LibraryTab extends StatelessWidget {
   final GalleryStore store;
-  final void Function(String id, [List<String>? pool]) onOpenPhoto;
+  final void Function(String id, [List<String>? pool]) onOpenMedia;
   final VoidCallback onShowImport;
+  final Future<void> Function(List<GalleryMedia> trashed) onDeletePermanent;
 
-  const _PhotosTab({required this.store, required this.onOpenPhoto, required this.onShowImport});
+  const _LibraryTab({
+    required this.store,
+    required this.onOpenMedia,
+    required this.onShowImport,
+    required this.onDeletePermanent,
+  });
 
-  List<String> _buildActiveChipLabels() {
+  List<String> _buildChipLabels() {
     final f = store.filter;
     final list = <String>[];
-    if (f.personId != null) list.add('Face: ${store.personById(f.personId!)?.name ?? 'Person'}');
+    if (f.personId != null) list.add('Person: ${store.personById(f.personId!)?.name ?? 'Person'}');
     if (f.personIds != null && f.personIds!.isNotEmpty) {
-      list.add('Together: ${f.personIds!.map((id) => store.personById(id)?.name.split(' ').first ?? id).join(' & ')}');
+      list.add('Together: ${f.personIds!.map((id) => store.personById(id)?.name ?? id).join(' & ')}');
     }
-    if (f.place != null) list.add('Place: ${f.place}');
-    if (f.country != null) list.add('Country: ${f.country}');
+    if (f.deviceAlbum != null) list.add('Folder: ${f.deviceAlbum}');
     if (f.timeOfDay != null) list.add('Time: ${f.timeOfDay}');
     if (f.season != null) list.add('Season: ${f.season}');
+    if (f.year != null) list.add('Year: ${f.year}');
     if (f.monthLabel != null) list.add(f.monthLabel!);
-    if (f.scene != null) list.add('Scene: ${f.scene}');
-    if (f.object != null) list.add('Object: ${f.object}');
-    if (f.mood != null) list.add('Mood: ${f.mood}');
-    if (f.colorFamily != null) list.add('Color: ${f.colorFamily}');
-    if (f.category != null) list.add('Type: ${f.category}');
-    if (f.qualityFlag != null) list.add('Quality: ${f.qualityFlag}');
-    if (f.camera != null) list.add(f.camera!);
-    if (f.photoIds != null) list.add(f.label ?? 'Agent selection (${f.photoIds!.length})');
+    if (f.category != null) list.add(f.category!);
+    if (f.orientation != null) list.add(f.orientation!);
+    if (f.tag != null) list.add('#${f.tag}');
+    if (f.gpsOnly == true) list.add('GPS-tagged');
+    if (f.mediaIds != null) list.add(f.label ?? 'Agent result (${f.mediaIds!.length})');
     if (store.searchQuery.trim().isNotEmpty) list.add('"${store.searchQuery.trim()}"');
     return list;
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = store.filteredPhotos;
-    final chips = _buildActiveChipLabels();
+    final list = store.filteredItems;
+    final chips = _buildChipLabels();
     final scheme = Theme.of(context).colorScheme;
-    final crossCount = store.compactGrid ? 3 : 2;
-    final poolIds = list.map((p) => p.id).toList();
+    final cols = store.compactGrid ? 3 : 2;
+    final poolIds = list.map((m) => m.id).toList();
+    final totalActive = store.activeItems.length;
+    final totalVideos = store.activeItems.where((m) => m.isVideo).length;
+    final totalPhotos = totalActive - totalVideos;
+
+    if (store.isScanning && store.items.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 14),
+            Text('Scanning device images & videos…', style: TextStyle(color: scheme.onSurfaceVariant)),
+          ],
+        ),
+      );
+    }
 
     return Column(
       children: [
-        // Active filter chips + trash actions + density toggle
+        // Partial permission notice banner (Android 14+ / iOS Limited)
+        if (store.permissionState == PermissionState.limited)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            color: scheme.primaryContainer.withValues(alpha: 0.45),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, size: 16, color: scheme.onPrimaryContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Limited access granted. Tap Manage to allow all photos & videos.', style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer)),
+                ),
+                TextButton(
+                  onPressed: () => store.openAppSettings(),
+                  child: const Text('Manage', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+
+        // Quick All / Photos / Videos filter strip
+        if (store.section == LibrarySection.all)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: Text('All ($totalActive)'),
+                    selected: store.mediaTypeFilter == MediaTypeFilter.all,
+                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.all),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Photos ($totalPhotos)'),
+                    selected: store.mediaTypeFilter == MediaTypeFilter.photos,
+                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.photos),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Videos ($totalVideos)'),
+                    selected: store.mediaTypeFilter == MediaTypeFilter.videos,
+                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.videos),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // Active filter chips + Trash actions
         if (chips.isNotEmpty || store.section != LibrarySection.all || store.filter.albumId != null)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4))),
-            ),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)))),
             child: Wrap(
               spacing: 6,
               runSpacing: 6,
@@ -450,9 +596,9 @@ class _PhotosTab extends StatelessWidget {
                     label: const Text('Restore All', style: TextStyle(fontSize: 12)),
                   ),
                   FilledButton.tonalIcon(
-                    onPressed: store.emptyTrash,
-                    icon: const Icon(Icons.delete_forever, size: 16),
-                    label: const Text('Empty', style: TextStyle(fontSize: 12)),
+                    onPressed: () => onDeletePermanent(list),
+                    icon: Icon(Icons.delete_forever, size: 16, color: scheme.error),
+                    label: Text('Delete from Device', style: TextStyle(fontSize: 12, color: scheme.error)),
                   ),
                 ],
                 for (final label in chips)
@@ -461,76 +607,68 @@ class _PhotosTab extends StatelessWidget {
                     label: Text(label, style: const TextStyle(fontSize: 12)),
                     backgroundColor: scheme.primaryContainer.withValues(alpha: 0.65),
                   ),
-                TextButton(
-                  onPressed: store.clearFilters,
-                  child: const Text('Clear all', style: TextStyle(fontSize: 12)),
-                ),
+                TextButton(onPressed: store.clearFilters, child: const Text('Clear all', style: TextStyle(fontSize: 12))),
               ],
             ),
           ),
 
         Expanded(
-          child: list.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.photo_library_outlined, size: 48, color: scheme.onSurfaceVariant),
-                        const SizedBox(height: 12),
-                        Text('No photos match this view', style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Try clearing filters, importing from your phone, or asking DGallery Agent.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 16),
-                        Wrap(
+          child: RefreshIndicator(
+            onRefresh: () => store.scanDeviceMedia(requestPermission: false),
+            child: list.isEmpty
+                ? ListView(
+                    children: [
+                      const SizedBox(height: 110),
+                      Icon(Icons.photo_library_outlined, size: 52, color: scheme.onSurfaceVariant),
+                      const SizedBox(height: 12),
+                      Center(child: Text(store.items.isEmpty ? 'No photos or videos found on device' : 'No items match your filter', style: Theme.of(context).textTheme.titleMedium)),
+                      const SizedBox(height: 14),
+                      Center(
+                        child: Wrap(
                           spacing: 8,
                           children: [
-                            if (!store.filter.isEmpty || store.searchQuery.isNotEmpty)
+                            if (!store.filter.isEmpty || store.searchQuery.isNotEmpty || store.mediaTypeFilter != MediaTypeFilter.all)
                               FilledButton(onPressed: store.clearFilters, child: const Text('Clear filters')),
-                            OutlinedButton.icon(onPressed: onShowImport, icon: const Icon(Icons.add), label: const Text('Import')),
+                            OutlinedButton.icon(onPressed: () => store.scanDeviceMedia(requestPermission: true), icon: const Icon(Icons.refresh), label: const Text('Rescan')),
+                            OutlinedButton.icon(onPressed: onShowImport, icon: const Icon(Icons.add), label: const Text('Pick Media')),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 92),
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${list.length} ${list.length == 1 ? 'item' : 'items'}${store.isScanning ? ' · Updating…' : ''}',
+                            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: store.compactGrid ? 'Standard grid' : 'Compact grid',
+                            icon: Icon(store.compactGrid ? Icons.grid_view : Icons.view_module, size: 20),
+                            onPressed: store.toggleGridDensity,
+                          ),
+                        ],
+                      ),
+                      ..._buildSections(context, list, cols, poolIds),
+                    ],
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 92),
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${list.length} ${list.length == 1 ? 'photo' : 'photos'}',
-                          style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: store.compactGrid ? 'Standard grid' : 'Compact grid',
-                          icon: Icon(store.compactGrid ? Icons.grid_view : Icons.view_module, size: 20),
-                          onPressed: store.toggleGridDensity,
-                        ),
-                      ],
-                    ),
-                    ..._buildGroupedSections(context, list, crossCount, poolIds),
-                  ],
-                ),
+          ),
         ),
       ],
     );
   }
 
-  List<Widget> _buildGroupedSections(BuildContext context, List<GalleryPhoto> list, int cols, List<String> poolIds) {
+  List<Widget> _buildSections(BuildContext context, List<GalleryMedia> list, int cols, List<String> poolIds) {
     if (store.sort == GallerySort.newest || store.sort == GallerySort.oldest) {
-      final groups = <String, List<GalleryPhoto>>{};
-      for (final p in list) {
-        final key = GalleryStore.formatMonthYear(p.date);
-        groups.putIfAbsent(key, () => []).add(p);
+      final groups = <String, List<GalleryMedia>>{};
+      for (final m in list) {
+        final key = GalleryStore.formatMonthYear(m.date);
+        groups.putIfAbsent(key, () => []).add(m);
       }
       return groups.entries.expand((entry) => [
         Padding(
@@ -543,26 +681,26 @@ class _PhotosTab extends StatelessWidget {
             ],
           ),
         ),
-        _PhotoGrid(store: store, photos: entry.value, crossAxisCount: cols, poolIds: poolIds, onOpenPhoto: onOpenPhoto),
+        _MediaGrid(store: store, items: entry.value, crossAxisCount: cols, poolIds: poolIds, onOpenMedia: onOpenMedia),
       ]).toList();
     }
-    return [_PhotoGrid(store: store, photos: list, crossAxisCount: cols, poolIds: poolIds, onOpenPhoto: onOpenPhoto)];
+    return [_MediaGrid(store: store, items: list, crossAxisCount: cols, poolIds: poolIds, onOpenMedia: onOpenMedia)];
   }
 }
 
-class _PhotoGrid extends StatelessWidget {
+class _MediaGrid extends StatelessWidget {
   final GalleryStore store;
-  final List<GalleryPhoto> photos;
+  final List<GalleryMedia> items;
   final int crossAxisCount;
   final List<String> poolIds;
-  final void Function(String id, [List<String>? pool]) onOpenPhoto;
+  final void Function(String id, [List<String>? pool]) onOpenMedia;
 
-  const _PhotoGrid({
+  const _MediaGrid({
     required this.store,
-    required this.photos,
+    required this.items,
     required this.crossAxisCount,
     required this.poolIds,
-    required this.onOpenPhoto,
+    required this.onOpenMedia,
   });
 
   @override
@@ -571,78 +709,67 @@ class _PhotoGrid extends StatelessWidget {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      itemCount: photos.length,
+      itemCount: items.length,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        childAspectRatio: crossAxisCount == 3 ? 1.0 : 0.92,
+        crossAxisSpacing: 6,
+        mainAxisSpacing: 6,
+        childAspectRatio: 1.0,
       ),
       itemBuilder: (_, i) {
-        final p = photos[i];
-        final selected = store.selectedIds.contains(p.id);
+        final m = items[i];
+        final selected = store.selectedIds.contains(m.id);
         final inSelectMode = store.selectedIds.isNotEmpty;
         return GestureDetector(
-          onTap: () => inSelectMode ? store.toggleSelect(p.id) : onOpenPhoto(p.id, poolIds),
-          onLongPress: () => store.toggleSelect(p.id),
+          onTap: () => inSelectMode ? store.toggleSelect(m.id) : onOpenMedia(m.id, poolIds),
+          onLongPress: () => store.toggleSelect(m.id),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                DGalleryImage(path: p.path, isLocalFile: p.isLocalFile),
+                DGalleryMediaImage(media: m, thumbSize: crossAxisCount == 3 ? 280 : 380),
                 if (selected)
                   Container(
                     decoration: BoxDecoration(
                       color: scheme.primary.withValues(alpha: 0.28),
                       border: Border.all(color: scheme.primary, width: 3),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(8, 22, 8, 7),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [Color(0xC8000000), Colors.transparent],
+                if (m.isVideo)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 13),
+                          if (m.formattedDuration.isNotEmpty)
+                            Text(
+                              m.formattedDuration,
+                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                            ),
+                        ],
                       ),
                     ),
-                    child: crossAxisCount == 3
-                        ? const SizedBox.shrink()
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                p.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                              Text(
-                                p.place.city,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white70, fontSize: 11),
-                              ),
-                            ],
-                          ),
                   ),
-                ),
-                if (p.favorite)
+                if (m.favorite)
                   const Positioned(
-                    top: 7,
-                    right: 7,
-                    child: Icon(Icons.favorite, color: Color(0xFFFF5C7A), size: 18),
+                    top: 6,
+                    right: 6,
+                    child: Icon(Icons.favorite, color: Color(0xFFFF5C7A), size: 17),
                   ),
                 if (selected)
                   Positioned(
-                    top: 7,
-                    left: 7,
+                    top: 6,
+                    left: 6,
                     child: CircleAvatar(
                       radius: 11,
                       backgroundColor: scheme.primary,
@@ -659,54 +786,75 @@ class _PhotoGrid extends StatelessWidget {
 }
 
 // =========================================================================
-// TAB 1: PEOPLE & FACES
+// TAB 1: PEOPLE (REAL USER-LABELED PEOPLE — NO DUMMY FACES)
 // =========================================================================
 class _PeopleTab extends StatelessWidget {
   final GalleryStore store;
-  final ValueChanged<String> onRenamePerson;
-  final ValueChanged<String> onAskAgent;
+  final VoidCallback onAddPerson;
+  final ValueChanged<PersonCluster> onRenamePerson;
 
-  const _PeopleTab({required this.store, required this.onRenamePerson, required this.onAskAgent});
+  const _PeopleTab({required this.store, required this.onAddPerson, required this.onRenamePerson});
 
   @override
   Widget build(BuildContext context) {
-    final active = store.activePhotos;
+    final active = store.activeItems;
     final scheme = Theme.of(context).colorScheme;
 
-    // Co-appearances
-    final pairs = <String, int>{};
-    for (final p in active) {
-      final ids = p.faces.map((f) => f.personId).toSet().toList()..sort();
-      for (var i = 0; i < ids.length; i++) {
-        for (var j = i + 1; j < ids.length; j++) {
-          final k = '${ids[i]}|${ids[j]}';
-          pairs[k] = (pairs[k] ?? 0) + 1;
-        }
-      }
+    if (store.people.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.people_outline, size: 52, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text('No people labeled yet', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'Add names here or open any photo/video → Details → People Tagged to group real family and friends.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined), label: const Text('Add Person')),
+            ],
+          ),
+        ),
+      );
     }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Labeled People (${store.people.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            TextButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined, size: 18), label: const Text('Add')),
+          ],
+        ),
+        const SizedBox(height: 8),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: store.people.length,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 0.88,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 0.92,
           ),
           itemBuilder: (_, i) {
             final person = store.people[i];
-            final count = active.where((ph) => ph.faces.any((f) => f.personId == person.id)).length;
+            final matches = active.where((m) => m.personIds.contains(person.id)).toList();
+            final cover = matches.isNotEmpty ? matches.first : null;
             return Card(
               elevation: 0,
               color: scheme.surfaceContainerLow,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),
-                side: BorderSide(color: person.unnamed ? Colors.amber : scheme.outlineVariant.withValues(alpha: 0.6)),
+                side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
               ),
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
@@ -718,39 +866,27 @@ class _PeopleTab extends StatelessWidget {
                     children: [
                       ClipOval(
                         child: SizedBox(
-                          width: 78,
-                          height: 78,
-                          child: DGalleryImage(path: person.avatarPath, isLocalFile: person.isLocalAvatar),
+                          width: 70,
+                          height: 70,
+                          child: cover != null
+                              ? DGalleryMediaImage(media: cover, thumbSize: 220)
+                              : Container(
+                                  color: scheme.surfaceContainerHighest,
+                                  alignment: Alignment.center,
+                                  child: Text(person.name[0].toUpperCase(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                                ),
                         ),
                       ),
                       const SizedBox(height: 10),
                       Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      Text('$count ${count == 1 ? 'photo' : 'photos'}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                      const SizedBox(height: 6),
-                      if (person.unnamed)
-                        FilledButton.tonal(
-                          style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                          onPressed: () => onRenamePerson(person.id),
-                          child: const Text('Name face', style: TextStyle(fontSize: 12)),
-                        )
-                      else
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: 'Rename',
-                              icon: const Icon(Icons.edit_outlined, size: 17),
-                              onPressed: () => onRenamePerson(person.id),
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: 'Ask Agent',
-                              icon: const Icon(Icons.auto_awesome, size: 17),
-                              onPressed: () => onAskAgent('Tell me about photos with ${person.name}'),
-                            ),
-                          ],
-                        ),
+                      Text('${matches.length} items', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => onRenamePerson(person)),
+                          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 17), onPressed: () => store.deletePerson(person.id)),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -758,30 +894,13 @@ class _PeopleTab extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 22),
-        Text('Appears Together', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: pairs.entries.map((e) {
-            final ids = e.key.split('|');
-            final pa = store.personById(ids[0]);
-            final pb = store.personById(ids[1]);
-            if (pa == null || pb == null) return const SizedBox.shrink();
-            return ActionChip(
-              label: Text('${pa.name.split(' ').first} & ${pb.name.split(' ').first} · ${e.value}'),
-              onPressed: () => store.applyFilter(ActiveFilter(personIds: ids)),
-            );
-          }).toList(),
-        ),
       ],
     );
   }
 }
 
 // =========================================================================
-// TAB 2: PLACES & MAP
+// TAB 2: PLACES & GPS MAP
 // =========================================================================
 class _PlacesTab extends StatelessWidget {
   final GalleryStore store;
@@ -789,284 +908,196 @@ class _PlacesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final active = store.activePhotos;
-    final placeMap = <String, List<GalleryPhoto>>{};
-    for (final p in active) {
-      final k = '${p.place.city}, ${p.place.country}';
-      placeMap.putIfAbsent(k, () => []).add(p);
+    final gpsItems = store.activeItems.where((m) => m.place.hasLocation).toList();
+    final scheme = Theme.of(context).colorScheme;
+
+    // Group nearby GPS items into rounded clusters
+    final pinsMap = <String, List<GalleryMedia>>{};
+    for (final m in gpsItems) {
+      final k = '${m.place.lat!.toStringAsFixed(1)},${m.place.lng!.toStringAsFixed(1)}';
+      pinsMap.putIfAbsent(k, () => []).add(m);
     }
-    final sorted = placeMap.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
-    final pins = sorted
+
+    final pins = pinsMap.entries
         .map((e) => MapPinData(
-              city: e.value.first.place.city,
-              country: e.value.first.place.country,
+              city: e.value.first.deviceAlbum,
+              country: '${e.value.length}',
               mapX: e.value.first.place.mapX,
               mapY: e.value.first.place.mapY,
-              count: e.value.length,
+              count: e.value.length.clamp(1, 5),
             ))
         .toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        WorldMapCard(
-          pins: pins,
-          onCityTap: (city) => store.applyFilter(ActiveFilter(place: city)),
-        ),
-        const SizedBox(height: 18),
-        Text('Cities & Destinations', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 10),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: sorted.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 1.15,
+        if (gpsItems.isNotEmpty) ...[
+          WorldMapCard(
+            pins: pins,
+            onCityTap: (_) => store.applyFilter(const ActiveFilter(gpsOnly: true)),
           ),
-          itemBuilder: (_, i) {
-            final photos = sorted[i].value;
-            final first = photos.first;
-            return GestureDetector(
-              onTap: () => store.applyFilter(ActiveFilter(place: first.place.city)),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    DGalleryImage(path: first.path, isLocalFile: first.isLocalFile),
-                    Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [Color(0xD8000000), Colors.transparent],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 10,
-                      right: 10,
-                      bottom: 10,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(first.place.city, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                          Text('${first.place.country} · ${photos.length}', style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
-                        ],
-                      ),
-                    ),
-                  ],
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            onPressed: () => store.applyFilter(const ActiveFilter(gpsOnly: true)),
+            icon: const Icon(Icons.location_on_outlined),
+            label: Text('View all ${gpsItems.length} GPS-tagged items'),
+          ),
+        ] else
+          Card(
+            elevation: 0,
+            color: scheme.surfaceContainerLow,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  Icon(Icons.location_off_outlined, size: 36, color: scheme.onSurfaceVariant),
+                  const SizedBox(height: 8),
+                  Text('No GPS-tagged photos yet', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Turn on location saving in your phone camera, or browse by device folder below.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 20),
+        Text('Device Folders (${store.deviceAlbums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        ...store.deviceAlbums.map((alb) => ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 52,
+                  height: 52,
+                  child: alb.cover != null
+                      ? DGalleryMediaImage(media: alb.cover!, thumbSize: 180)
+                      : Container(color: scheme.surfaceContainerHighest),
                 ),
               ),
-            );
-          },
-        ),
+              title: Text(alb.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${alb.count} items'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => store.applyFilter(ActiveFilter(deviceAlbum: alb.name)),
+            )),
       ],
     );
   }
 }
 
 // =========================================================================
-// TAB 3: EXPLORE (TIME, MOMENTS & AI CATEGORIES)
+// TAB 3: EXPLORE (REAL TIME, CATEGORIES, FOLDERS, TAGS)
 // =========================================================================
 class _ExploreTab extends StatelessWidget {
   final GalleryStore store;
   const _ExploreTab({required this.store});
 
-  Map<String, List<GalleryPhoto>> _tally(List<GalleryPhoto> list, List<String> Function(GalleryPhoto) fn) {
-    final map = <String, List<GalleryPhoto>>{};
-    for (final p in list) {
-      for (final key in fn(p)) {
-        map.putIfAbsent(key, () => []).add(p);
+  Map<String, int> _count(List<GalleryMedia> list, Iterable<String> Function(GalleryMedia) fn) {
+    final map = <String, int>{};
+    for (final m in list) {
+      for (final k in fn(m)) {
+        map[k] = (map[k] ?? 0) + 1;
       }
     }
-    final entries = map.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
+    final entries = map.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     return Map.fromEntries(entries);
   }
 
   @override
   Widget build(BuildContext context) {
-    final active = store.activePhotos;
+    final active = store.activeItems;
     final scheme = Theme.of(context).colorScheme;
-    final timeCounts = _tally(active, (p) => [p.timeOfDay]);
-    final seasons = _tally(active, (p) => [p.season]);
-    final colors = _tally(active, (p) => [p.colorFamily]);
-    final cats = _tally(active, (p) => [p.category]);
-    final scenes = _tally(active, (p) => [p.scene]);
-    final moods = _tally(active, (p) => [p.mood]);
-    final objects = _tally(active, (p) => p.objects);
-    final cameras = _tally(active, (p) => [p.exif.camera]);
+    if (active.isEmpty) {
+      return Center(child: Text('Scan device media to explore categories.', style: TextStyle(color: scheme.onSurfaceVariant)));
+    }
 
-    final swatchHex = {
-      'Warm Amber': '#b97a45',
-      'Ocean Blue': '#4d8ec7',
-      'Forest Green': '#4e8a6b',
-      'Coral Sunset': '#d17c6e',
-      'Neutral Linen': '#b8afa1',
-    };
+    final categories = _count(active, (m) => [m.category]);
+    final times = _count(active, (m) => [m.timeOfDay]);
+    final seasons = _count(active, (m) => [m.season]);
+    final years = _count(active, (m) => [m.date.year.toString()]);
+    final orientations = _count(active, (m) => [m.orientation]);
+    final tags = _count(active, (m) => m.tags);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        // Time of Day
-        Text('Time of Day', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: timeCounts.entries
-              .map((e) => ActionChip(
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(timeOfDay: e.key)),
-                  ))
-              .toList(),
+        _ChipSection(
+          title: 'Categories',
+          counts: categories,
+          onTap: (k) => store.applyFilter(ActiveFilter(category: k)),
         ),
-        const SizedBox(height: 18),
-
-        // Seasons
-        Text('Seasons', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: seasons.entries
-              .map((e) => ActionChip(
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(season: e.key)),
-                  ))
-              .toList(),
+        _ChipSection(
+          title: 'Time of Day',
+          counts: times,
+          onTap: (k) => store.applyFilter(ActiveFilter(timeOfDay: k)),
         ),
-        const SizedBox(height: 18),
-
-        // Dominant Colors
-        Text('Color Palettes', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: colors.entries
-              .map((e) => ActionChip(
-                    avatar: CircleAvatar(
-                      backgroundColor: parseHexColor(swatchHex[e.key] ?? e.value.first.palette.first),
-                      radius: 8,
-                    ),
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(colorFamily: e.key)),
-                  ))
-              .toList(),
+        _ChipSection(
+          title: 'Seasons',
+          counts: seasons,
+          onTap: (k) => store.applyFilter(ActiveFilter(season: k)),
         ),
-        const SizedBox(height: 18),
-
-        // Media Types
-        Text('Categories', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 100,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: cats.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (_, i) {
-              final e = cats.entries.elementAt(i);
-              return GestureDetector(
-                onTap: () => store.applyFilter(ActiveFilter(category: e.key)),
-                child: SizedBox(
-                  width: 112,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        DGalleryImage(path: e.value.first.path, isLocalFile: e.value.first.isLocalFile),
-                        Container(color: Colors.black.withValues(alpha: 0.36)),
-                        Center(
-                          child: Text(
-                            '${e.key}\n${e.value.length}',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
+        _ChipSection(
+          title: 'Years',
+          counts: years,
+          onTap: (k) => store.applyFilter(ActiveFilter(year: k)),
+        ),
+        _ChipSection(
+          title: 'Orientation',
+          counts: orientations,
+          onTap: (k) => store.applyFilter(ActiveFilter(orientation: k)),
+        ),
+        if (tags.isNotEmpty)
+          _ChipSection(
+            title: 'Your Custom Tags',
+            counts: tags,
+            prefix: '#',
+            onTap: (k) => store.applyFilter(ActiveFilter(tag: k)),
           ),
-        ),
-        const SizedBox(height: 18),
-
-        // Scenes
-        Text('Scenes', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: scenes.entries
-              .map((e) => ActionChip(
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(scene: e.key)),
-                  ))
-              .toList(),
-        ),
-        const SizedBox(height: 18),
-
-        // Moods
-        Text('Mood & Vibe', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: moods.entries
-              .map((e) => ActionChip(
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(mood: e.key)),
-                  ))
-              .toList(),
-        ),
-        const SizedBox(height: 18),
-
-        // Detected Objects
-        Text('Detected Objects', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: objects.entries
-              .map((e) => ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(e.key, style: const TextStyle(fontSize: 12)),
-                    backgroundColor: scheme.surfaceContainerLow,
-                    onPressed: () => store.applyFilter(ActiveFilter(object: e.key)),
-                  ))
-              .toList(),
-        ),
-        const SizedBox(height: 18),
-
-        // Cameras
-        Text('Cameras & Devices', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: cameras.entries
-              .map((e) => ActionChip(
-                    avatar: const Icon(Icons.camera_alt_outlined, size: 15),
-                    label: Text('${e.key} · ${e.value.length}'),
-                    onPressed: () => store.applyFilter(ActiveFilter(camera: e.key)),
-                  ))
-              .toList(),
-        ),
       ],
     );
   }
 }
 
+class _ChipSection extends StatelessWidget {
+  final String title;
+  final Map<String, int> counts;
+  final ValueChanged<String> onTap;
+  final String prefix;
+
+  const _ChipSection({required this.title, required this.counts, required this.onTap, this.prefix = ''});
+
+  @override
+  Widget build(BuildContext context) {
+    if (counts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: counts.entries
+                .map((e) => ActionChip(
+                      label: Text('$prefix${e.key} · ${e.value}'),
+                      onPressed: () => onTap(e.key),
+                    ))
+                .toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // =========================================================================
-// TAB 4: ALBUMS & LIBRARY
+// TAB 4: ALBUMS & DEVICE FOLDERS
 // =========================================================================
 class _AlbumsTab extends StatelessWidget {
   final GalleryStore store;
@@ -1078,107 +1109,125 @@ class _AlbumsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final favCount = store.activePhotos.where((p) => p.favorite).length;
-    final archCount = store.photos.where((p) => p.archived && !p.trashed).length;
-    final trashCount = store.photos.where((p) => p.trashed).length;
+    final favCount = store.activeItems.where((m) => m.favorite).length;
+    final archCount = store.items.where((m) => m.archived && !m.trashed).length;
+    final trashCount = store.items.where((m) => m.trashed).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        // Quick Library Shortcuts
         Row(
           children: [
-            _ShortcutCard(
-              icon: Icons.favorite_outline,
-              label: 'Favorites',
-              count: favCount,
-              onTap: () => store.openSection(LibrarySection.favorites),
-            ),
+            _ShortcutCard(icon: Icons.favorite_outline, label: 'Favorites', count: favCount, onTap: () => store.openSection(LibrarySection.favorites)),
             const SizedBox(width: 8),
-            _ShortcutCard(
-              icon: Icons.archive_outlined,
-              label: 'Archive',
-              count: archCount,
-              onTap: () => store.openSection(LibrarySection.archive),
-            ),
+            _ShortcutCard(icon: Icons.archive_outlined, label: 'Archive', count: archCount, onTap: () => store.openSection(LibrarySection.archive)),
             const SizedBox(width: 8),
-            _ShortcutCard(
-              icon: Icons.delete_outline,
-              label: 'Trash',
-              count: trashCount,
-              onTap: () => store.openSection(LibrarySection.trash),
-            ),
+            _ShortcutCard(icon: Icons.delete_outline, label: 'Trash', count: trashCount, onTap: () => store.openSection(LibrarySection.trash)),
           ],
         ),
         const SizedBox(height: 20),
+
+        // Custom Albums
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Albums (${store.albums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            TextButton.icon(
-              onPressed: onCreateAlbum,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('New Album'),
-            ),
+            Text('Custom Albums (${store.albums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            TextButton.icon(onPressed: onCreateAlbum, icon: const Icon(Icons.add, size: 18), label: const Text('New')),
           ],
         ),
-        const SizedBox(height: 6),
+        if (store.albums.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text('No custom albums yet. Tap + New or ask DGallery Agent to create one.', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: store.albums.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 0.96),
+            itemBuilder: (_, i) {
+              final alb = store.albums[i];
+              final members = alb.mediaIds.map(store.mediaById).whereType<GalleryMedia>().where((m) => !m.trashed).toList();
+              return Card(
+                elevation: 0,
+                clipBehavior: Clip.antiAlias,
+                color: scheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.55))),
+                child: InkWell(
+                  onTap: () => store.applyFilter(ActiveFilter(albumId: alb.id)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: members.isNotEmpty
+                            ? SizedBox.expand(child: DGalleryMediaImage(media: members.first, thumbSize: 280))
+                            : Container(color: scheme.surfaceContainerHighest, alignment: Alignment.center, child: Icon(Icons.photo_album_outlined, color: scheme.onSurfaceVariant)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(alb.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                                  Text('${members.length} items', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.close, size: 16, color: scheme.onSurfaceVariant),
+                              onPressed: () {
+                                store.deleteAlbum(alb.id);
+                                onSnack('Deleted album "${alb.name}"');
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        const SizedBox(height: 22),
+
+        // Device Folders
+        Text('On-Device Folders (${store.deviceAlbums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: store.albums.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 0.92,
-          ),
+          itemCount: store.deviceAlbums.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 1.0),
           itemBuilder: (_, i) {
-            final alb = store.albums[i];
-            final members = alb.photoIds.map(store.photoById).whereType<GalleryPhoto>().where((p) => !p.trashed).toList();
-            return Card(
-              elevation: 0,
-              clipBehavior: Clip.antiAlias,
-              color: scheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
+            final alb = store.deviceAlbums[i];
+            return GestureDetector(
+              onTap: () => store.applyFilter(ActiveFilter(deviceAlbum: alb.name)),
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.55)),
-              ),
-              child: InkWell(
-                onTap: () => store.applyFilter(ActiveFilter(albumId: alb.id)),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    Expanded(
-                      child: members.isNotEmpty
-                          ? SizedBox.expand(child: DGalleryImage(path: members.first.path, isLocalFile: members.first.isLocalFile))
-                          : Container(
-                              color: scheme.surfaceContainerHighest,
-                              alignment: Alignment.center,
-                              child: Icon(Icons.photo_album_outlined, color: scheme.onSurfaceVariant),
-                            ),
+                    if (alb.cover != null) DGalleryMediaImage(media: alb.cover!, thumbSize: 300) else Container(color: scheme.surfaceContainerHighest),
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Color(0xD8000000), Colors.transparent]),
+                      ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-                      child: Row(
+                    Positioned(
+                      left: 10,
+                      right: 10,
+                      bottom: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(alb.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                Text('${members.length} photos', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.close, size: 16, color: scheme.onSurfaceVariant),
-                            onPressed: () {
-                              store.deleteAlbum(alb.id);
-                              onSnack('Deleted album "${alb.name}"');
-                            },
-                          ),
+                          Text(alb.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                          Text('${alb.count} items', style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
                         ],
                       ),
                     ),
@@ -1191,11 +1240,11 @@ class _AlbumsTab extends StatelessWidget {
         const SizedBox(height: 20),
         OutlinedButton.icon(
           onPressed: () {
-            store.resetDemoData();
-            onSnack('Demo library restored');
+            store.scanDeviceMedia(requestPermission: true);
+            onSnack('Rescanning device images & videos…');
           },
-          icon: const Icon(Icons.restart_alt),
-          label: const Text('Reset Demo Library'),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Rescan Device Storage'),
         ),
       ],
     );
@@ -1217,10 +1266,7 @@ class _ShortcutCard extends StatelessWidget {
       child: Card(
         elevation: 0,
         color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5))),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,

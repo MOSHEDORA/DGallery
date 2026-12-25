@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
 
 import '../models/gallery_models.dart';
 import '../services/gallery_store.dart';
@@ -6,14 +7,14 @@ import 'photo_image.dart';
 
 class PhotoDetailScreen extends StatefulWidget {
   final GalleryStore store;
-  final List<String> photoIds;
+  final List<String> mediaIds;
   final int initialIndex;
   final ValueChanged<String> onAskAgent;
 
   const PhotoDetailScreen({
     super.key,
     required this.store,
-    required this.photoIds,
+    required this.mediaIds,
     required this.initialIndex,
     required this.onAskAgent,
   });
@@ -25,12 +26,11 @@ class PhotoDetailScreen extends StatefulWidget {
 class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
   late PageController _pageCtrl;
   late int _index;
-  bool _showFaces = false;
 
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, widget.photoIds.length - 1);
+    _index = widget.initialIndex.clamp(0, widget.mediaIds.length - 1);
     _pageCtrl = PageController(initialPage: _index);
   }
 
@@ -40,11 +40,12 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
     super.dispose();
   }
 
-  GalleryPhoto? get _current => widget.store.photoById(widget.photoIds[_index]);
+  GalleryMedia? get _current => widget.store.mediaById(widget.mediaIds[_index]);
 
-  void _openInspectorSheet(GalleryPhoto photo) {
+  void _openInspectorSheet(GalleryMedia media) {
     final tagCtrl = TextEditingController();
-    final titleCtrl = TextEditingController(text: photo.title);
+    final titleCtrl = TextEditingController(text: media.title);
+    final newPersonCtrl = TextEditingController();
 
     showModalBottomSheet(
       context: context,
@@ -58,7 +59,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
         return AnimatedBuilder(
           animation: widget.store,
           builder: (context, _) {
-            final p = widget.store.photoById(photo.id) ?? photo;
+            final m = widget.store.mediaById(media.id) ?? media;
             final scheme = Theme.of(context).colorScheme;
             return DraggableScrollableSheet(
               initialChildSize: 0.72,
@@ -81,112 +82,94 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     controller: titleCtrl,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                     decoration: const InputDecoration(labelText: 'Title', border: OutlineInputBorder()),
-                    onSubmitted: (v) => widget.store.renamePhoto(p.id, v),
+                    onSubmitted: (v) => widget.store.renameMedia(m.id, v),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '${GalleryStore.formatShortDate(p.date)} · ${p.timeOfDay} · ${p.season}',
+                    '${m.isVideo ? 'Video (${m.formattedDuration})' : 'Photo'} · ${GalleryStore.formatShortDate(m.date)} · ${m.timeOfDay} · ${m.season}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
-                  const SizedBox(height: 10),
-                  Text(p.caption, style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: 16),
 
-                  // People
-                  Text('People (${p.faces.length})', style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(height: 8),
-                  if (p.faces.isEmpty)
-                    Text('No faces detected', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13))
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: p.faces.map((fc) {
-                        final person = widget.store.personById(fc.personId);
-                        if (person == null) return const SizedBox.shrink();
-                        return ActionChip(
-                          avatar: ClipOval(
-                            child: SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: DGalleryImage(path: person.avatarPath, isLocalFile: person.isLocalAvatar),
-                            ),
-                          ),
-                          label: Text(person.name),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            Navigator.pop(context);
-                            widget.store.applyFilter(ActiveFilter(personId: person.id));
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  const SizedBox(height: 16),
-
-                  // Place
-                  Text('Place', style: Theme.of(context).textTheme.labelLarge),
+                  // Folder / Location
+                  Text('Folder & Location', style: Theme.of(context).textTheme.labelLarge),
                   const SizedBox(height: 6),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.location_on_outlined),
-                    title: Text('${p.place.venue} — ${p.place.city}, ${p.place.country}'),
-                    subtitle: Text('${p.place.lat.toStringAsFixed(4)}° N, ${p.place.lng.toStringAsFixed(4)}° E'),
+                    leading: Icon(m.place.hasLocation ? Icons.location_on_outlined : Icons.folder_outlined),
+                    title: Text(m.deviceAlbum),
+                    subtitle: Text(
+                      m.place.hasLocation
+                          ? 'GPS: ${m.place.lat!.toStringAsFixed(5)}, ${m.place.lng!.toStringAsFixed(5)}'
+                          : 'No GPS coordinates stored in file',
+                    ),
                     onTap: () {
                       Navigator.pop(ctx);
                       Navigator.pop(context);
-                      widget.store.applyFilter(ActiveFilter(place: p.place.city));
+                      widget.store.applyFilter(ActiveFilter(deviceAlbum: m.deviceAlbum));
                     },
                   ),
                   const SizedBox(height: 12),
 
-                  // Palette
-                  Text('Dominant Palette · ${p.colorFamily}', style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: p.palette
-                        .map((hex) => Expanded(
-                              child: Container(
-                                margin: const EdgeInsets.only(right: 6),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: scheme.outlineVariant),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Container(
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: parseHexColor(hex),
-                                        borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 3),
-                                      child: Text(hex, style: const TextStyle(fontSize: 10, fontFamily: 'monospace')),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // AI Tags & Objects
-                  Text('AI Tags, Scene & Objects', style: Theme.of(context).textTheme.labelLarge),
+                  // People Tagging
+                  Text('People Tagged', style: Theme.of(context).textTheme.labelLarge),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      Chip(label: Text(p.category), visualDensity: VisualDensity.compact),
-                      Chip(label: Text(p.scene), visualDensity: VisualDensity.compact),
-                      Chip(label: Text(p.mood), visualDensity: VisualDensity.compact),
-                      ...p.objects.map((o) => Chip(label: Text(o), visualDensity: VisualDensity.compact)),
-                      ...p.tags.map((t) => InputChip(
+                      for (final p in widget.store.people)
+                        FilterChip(
+                          label: Text(p.name),
+                          selected: m.personIds.contains(p.id),
+                          onSelected: (v) => widget.store.togglePersonOnMedia(m.id, p.id, v),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: newPersonCtrl,
+                          decoration: const InputDecoration(hintText: 'Add person name…', isDense: true, border: OutlineInputBorder()),
+                          onSubmitted: (v) {
+                            if (v.trim().isNotEmpty) {
+                              final p = widget.store.createPerson(v, cover: m);
+                              widget.store.togglePersonOnMedia(m.id, p.id, true);
+                              newPersonCtrl.clear();
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonal(
+                        onPressed: () {
+                          if (newPersonCtrl.text.trim().isNotEmpty) {
+                            final p = widget.store.createPerson(newPersonCtrl.text, cover: m);
+                            widget.store.togglePersonOnMedia(m.id, p.id, true);
+                            newPersonCtrl.clear();
+                          }
+                        },
+                        child: const Text('Tag'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Tags
+                  Text('Category & Custom Tags', style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      Chip(label: Text(m.category), visualDensity: VisualDensity.compact),
+                      Chip(label: Text(m.orientation), visualDensity: VisualDensity.compact),
+                      ...m.tags.map((t) => InputChip(
                             label: Text('#$t'),
                             visualDensity: VisualDensity.compact,
-                            onDeleted: () => widget.store.removeTag(p.id, t),
+                            onDeleted: () => widget.store.removeTag(m.id, t),
                           )),
                     ],
                   ),
@@ -196,9 +179,9 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                       Expanded(
                         child: TextField(
                           controller: tagCtrl,
-                          decoration: const InputDecoration(hintText: 'Add custom tag…', isDense: true, border: OutlineInputBorder()),
+                          decoration: const InputDecoration(hintText: 'Add tag…', isDense: true, border: OutlineInputBorder()),
                           onSubmitted: (v) {
-                            widget.store.addTag(p.id, v);
+                            widget.store.addTag(m.id, v);
                             tagCtrl.clear();
                           },
                         ),
@@ -206,7 +189,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                       const SizedBox(width: 8),
                       FilledButton.tonal(
                         onPressed: () {
-                          widget.store.addTag(p.id, tagCtrl.text);
+                          widget.store.addTag(m.id, tagCtrl.text);
                           tagCtrl.clear();
                         },
                         child: const Text('Add'),
@@ -215,36 +198,30 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Albums
-                  Text('Albums', style: Theme.of(context).textTheme.labelLarge),
-                  ...widget.store.albums.map((alb) => CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(alb.name),
-                        value: alb.photoIds.contains(p.id),
-                        onChanged: (v) => widget.store.togglePhotoInAlbum(p.id, alb.id, v ?? false),
-                      )),
-                  const SizedBox(height: 16),
+                  // Custom Albums
+                  Text('Custom Albums', style: Theme.of(context).textTheme.labelLarge),
+                  if (widget.store.albums.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text('No custom albums yet.', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5)),
+                    )
+                  else
+                    ...widget.store.albums.map((alb) => CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(alb.name),
+                          value: alb.mediaIds.contains(m.id),
+                          onChanged: (v) => widget.store.toggleMediaInAlbum(m.id, alb.id, v ?? false),
+                        )),
+                  const SizedBox(height: 14),
 
-                  // Quality & EXIF
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Quality Score', style: Theme.of(context).textTheme.labelLarge),
-                      Text('${p.qualityScore}/100', style: const TextStyle(fontWeight: FontWeight.w700)),
-                    ],
-                  ),
+                  // File Info
+                  Text('File Details', style: Theme.of(context).textTheme.labelLarge),
                   const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(99),
-                    child: LinearProgressIndicator(value: p.qualityScore / 100, minHeight: 6),
-                  ),
-                  const SizedBox(height: 12),
-                  _ExifRow('Camera', p.exif.camera),
-                  _ExifRow('Lens', p.exif.lens),
-                  _ExifRow('Exposure', '${p.exif.aperture} · ${p.exif.shutter}'),
-                  _ExifRow('ISO / Size', 'ISO ${p.exif.iso} · ${p.sizeMb} MB'),
-                  _ExifRow('Dimensions', '${p.width} × ${p.height}'),
+                  _InfoRow('Type', m.mimeType ?? (m.isVideo ? 'Video' : 'Image')),
+                  if (m.width > 0 && m.height > 0) _InfoRow('Resolution', '${m.width} × ${m.height}'),
+                  if (m.isVideo && m.durationSeconds > 0) _InfoRow('Duration', m.formattedDuration),
+                  _InfoRow('Captured', '${m.date.toLocal()}'.split('.').first),
                 ],
               ),
             );
@@ -259,102 +236,49 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
     return AnimatedBuilder(
       animation: widget.store,
       builder: (context, _) {
-        final photo = _current;
-        if (photo == null) {
-          return const Scaffold(backgroundColor: Colors.black, body: Center(child: Text('Photo removed', style: TextStyle(color: Colors.white))));
+        final media = _current;
+        if (media == null) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: Text('Item removed', style: TextStyle(color: Colors.white))),
+          );
         }
 
         return Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(
-            backgroundColor: Colors.black.withValues(alpha: 0.65),
+            backgroundColor: Colors.black.withValues(alpha: 0.72),
             foregroundColor: Colors.white,
             title: Text(
-              '${_index + 1} / ${widget.photoIds.length}',
+              '${_index + 1} / ${widget.mediaIds.length}',
               style: const TextStyle(fontSize: 15),
             ),
             actions: [
-              if (photo.faces.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => setState(() => _showFaces = !_showFaces),
-                  icon: Icon(_showFaces ? Icons.face_retouching_off : Icons.face, color: Colors.white, size: 18),
-                  label: Text(_showFaces ? 'Hide' : 'Faces (${photo.faces.length})', style: const TextStyle(color: Colors.white)),
-                ),
               IconButton(
-                tooltip: 'Details & EXIF',
-                onPressed: () => _openInspectorSheet(photo),
+                tooltip: 'Details',
+                onPressed: () => _openInspectorSheet(media),
                 icon: const Icon(Icons.info_outline),
               ),
             ],
           ),
           body: PageView.builder(
             controller: _pageCtrl,
-            itemCount: widget.photoIds.length,
+            itemCount: widget.mediaIds.length,
             onPageChanged: (i) => setState(() => _index = i),
             itemBuilder: (_, i) {
-              final p = widget.store.photoById(widget.photoIds[i]);
-              if (p == null) return const SizedBox.shrink();
+              final m = widget.store.mediaById(widget.mediaIds[i]);
+              if (m == null) return const SizedBox.shrink();
+              if (m.isVideo) {
+                return _DeviceVideoPlayerView(media: m);
+              }
               return Center(
                 child: InteractiveViewer(
                   minScale: 1,
                   maxScale: 4,
-                  child: AspectRatio(
-                    aspectRatio: p.aspectRatio.clamp(0.55, 2.0),
-                    child: LayoutBuilder(
-                      builder: (context, box) {
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            DGalleryImage(path: p.path, isLocalFile: p.isLocalFile, fit: BoxFit.contain),
-                            if (_showFaces)
-                              for (final fc in p.faces)
-                                Positioned(
-                                  left: (fc.x / 100) * box.maxWidth,
-                                  top: (fc.y / 100) * box.maxHeight,
-                                  width: (fc.w / 100) * box.maxWidth,
-                                  height: (fc.h / 100) * box.maxHeight,
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      widget.store.applyFilter(ActiveFilter(personId: fc.personId));
-                                    },
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        Container(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(color: Colors.amberAccent, width: 2),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          left: -12,
-                                          right: -12,
-                                          bottom: -22,
-                                          child: Center(
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.85),
-                                                borderRadius: BorderRadius.circular(99),
-                                              ),
-                                              child: Text(
-                                                widget.store.personById(fc.personId)?.name ?? 'Unknown',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                          ],
-                        );
-                      },
-                    ),
+                  child: DGalleryMediaImage(
+                    media: m,
+                    isOriginal: true,
+                    fit: BoxFit.contain,
                   ),
                 ),
               );
@@ -363,15 +287,15 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
           bottomNavigationBar: SafeArea(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              color: Colors.black.withValues(alpha: 0.85),
+              color: Colors.black.withValues(alpha: 0.88),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   _BarBtn(
-                    icon: photo.favorite ? Icons.favorite : Icons.favorite_border,
-                    color: photo.favorite ? const Color(0xFFFF5C7A) : Colors.white,
+                    icon: media.favorite ? Icons.favorite : Icons.favorite_border,
+                    color: media.favorite ? const Color(0xFFFF5C7A) : Colors.white,
                     label: 'Favorite',
-                    onTap: () => widget.store.toggleFavorite(photo.id),
+                    onTap: () => widget.store.toggleFavorite(media.id),
                   ),
                   _BarBtn(
                     icon: Icons.auto_awesome,
@@ -379,30 +303,30 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     label: 'Ask Agent',
                     onTap: () {
                       Navigator.pop(context);
-                      widget.onAskAgent('Tell me about ${photo.title}');
+                      widget.onAskAgent('Show items from ${media.deviceAlbum}');
                     },
                   ),
                   _BarBtn(
                     icon: Icons.info_outline,
                     color: Colors.white,
                     label: 'Details',
-                    onTap: () => _openInspectorSheet(photo),
+                    onTap: () => _openInspectorSheet(media),
                   ),
                   _BarBtn(
-                    icon: photo.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+                    icon: media.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
                     color: Colors.white,
-                    label: photo.archived ? 'Restore' : 'Archive',
+                    label: media.archived ? 'Restore' : 'Archive',
                     onTap: () {
-                      widget.store.toggleArchive(photo.id);
+                      widget.store.toggleArchive(media.id);
                       Navigator.pop(context);
                     },
                   ),
                   _BarBtn(
-                    icon: photo.trashed ? Icons.restore_from_trash : Icons.delete_outline,
-                    color: photo.trashed ? Colors.tealAccent : Colors.redAccent,
-                    label: photo.trashed ? 'Restore' : 'Trash',
+                    icon: media.trashed ? Icons.restore_from_trash : Icons.delete_outline,
+                    color: media.trashed ? Colors.tealAccent : Colors.redAccent,
+                    label: media.trashed ? 'Restore' : 'Trash',
                     onTap: () {
-                      widget.store.toggleTrash(photo.id);
+                      widget.store.toggleTrash(media.id);
                       Navigator.pop(context);
                     },
                   ),
@@ -412,6 +336,144 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _DeviceVideoPlayerView extends StatefulWidget {
+  final GalleryMedia media;
+  const _DeviceVideoPlayerView({required this.media});
+
+  @override
+  State<_DeviceVideoPlayerView> createState() => _DeviceVideoPlayerViewState();
+}
+
+class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+  bool _error = false;
+  bool _muted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initVideo();
+  }
+
+  Future<void> _initVideo() async {
+    try {
+      final file = widget.media.assetEntity != null
+          ? await widget.media.assetEntity!.file
+          : null;
+      if (file == null) {
+        if (mounted) setState(() { _error = true; _loading = false; });
+        return;
+      }
+      final ctrl = VideoPlayerController.file(file);
+      await ctrl.initialize();
+      ctrl.addListener(() {
+        if (mounted) setState(() {});
+      });
+      await ctrl.play();
+      if (mounted) {
+        setState(() {
+          _controller = ctrl;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() { _error = true; _loading = false; });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          DGalleryMediaImage(media: widget.media, fit: BoxFit.contain),
+          const CircularProgressIndicator(color: Colors.white),
+        ],
+      );
+    }
+    if (_error || _controller == null) {
+      return const Center(
+        child: Text('Unable to play this video format on device.', style: TextStyle(color: Colors.white70)),
+      );
+    }
+    final c = _controller!;
+    return GestureDetector(
+      onTap: () => c.value.isPlaying ? c.pause() : c.play(),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Center(
+            child: AspectRatio(
+              aspectRatio: c.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9,
+              child: VideoPlayer(c),
+            ),
+          ),
+          if (!c.value.isPlaying)
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 40),
+            ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 14,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Text(_fmt(c.value.position), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: VideoProgressIndicator(
+                      c,
+                      allowScrubbing: true,
+                      colors: const VideoProgressColors(
+                        playedColor: Color(0xFF14B8A6),
+                        bufferedColor: Colors.white38,
+                        backgroundColor: Colors.white24,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(_fmt(c.value.duration), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      setState(() => _muted = !_muted);
+                      c.setVolume(_muted ? 0 : 1);
+                    },
+                    icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: Colors.white, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -444,10 +506,10 @@ class _BarBtn extends StatelessWidget {
   }
 }
 
-class _ExifRow extends StatelessWidget {
+class _InfoRow extends StatelessWidget {
   final String k;
   final String v;
-  const _ExifRow(this.k, this.v);
+  const _InfoRow(this.k, this.v);
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +519,9 @@ class _ExifRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(k, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12.5)),
-          Text(v, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+          Flexible(
+            child: Text(v, textAlign: TextAlign.right, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+          ),
         ],
       ),
     );

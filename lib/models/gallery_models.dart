@@ -1,355 +1,253 @@
 import 'package:flutter/foundation.dart';
+import 'package:photo_manager/photo_manager.dart';
 
-class FaceBox {
-  final String personId;
-  final double x; // 0..100 percentage
-  final double y;
-  final double w;
-  final double h;
+enum MediaKind { image, video }
 
-  const FaceBox({
-    required this.personId,
-    required this.x,
-    required this.y,
-    required this.w,
-    required this.h,
-  });
+enum MediaTypeFilter { all, photos, videos }
 
-  Map<String, dynamic> toJson() => {
-        'personId': personId,
-        'x': x,
-        'y': y,
-        'w': w,
-        'h': h,
-      };
-
-  factory FaceBox.fromJson(Map<String, dynamic> j) => FaceBox(
-        personId: j['personId'] as String,
-        x: (j['x'] as num).toDouble(),
-        y: (j['y'] as num).toDouble(),
-        w: (j['w'] as num).toDouble(),
-        h: (j['h'] as num).toDouble(),
-      );
-}
+enum PermissionState { loading, granted, limited, denied }
 
 class PersonCluster {
   final String id;
   String name;
-  bool unnamed;
-  final String avatarPath;
-  final bool isLocalAvatar;
-  final String note;
+  String? coverAssetId;
+  String? coverFilePath;
 
   PersonCluster({
     required this.id,
     required this.name,
-    required this.unnamed,
-    required this.avatarPath,
-    this.isLocalAvatar = false,
-    required this.note,
+    this.coverAssetId,
+    this.coverFilePath,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
-        'unnamed': unnamed,
-        'avatarPath': avatarPath,
-        'isLocalAvatar': isLocalAvatar,
-        'note': note,
+        'coverAssetId': coverAssetId,
+        'coverFilePath': coverFilePath,
       };
 
   factory PersonCluster.fromJson(Map<String, dynamic> j) => PersonCluster(
         id: j['id'] as String,
         name: j['name'] as String,
-        unnamed: j['unnamed'] as bool? ?? false,
-        avatarPath: j['avatarPath'] as String,
-        isLocalAvatar: j['isLocalAvatar'] as bool? ?? false,
-        note: j['note'] as String? ?? '',
+        coverAssetId: j['coverAssetId'] as String?,
+        coverFilePath: j['coverFilePath'] as String?,
       );
 }
 
-class PhotoPlace {
-  String city;
-  String country;
-  String venue;
-  double lat;
-  double lng;
-  double mapX; // 0..100
-  double mapY; // 0..56
+class MediaPlace {
+  final bool hasLocation;
+  String label; // device folder / custom location label
+  final double? lat;
+  final double? lng;
 
-  PhotoPlace({
-    required this.city,
-    required this.country,
-    required this.venue,
-    required this.lat,
-    required this.lng,
-    required this.mapX,
-    required this.mapY,
+  MediaPlace({
+    required this.hasLocation,
+    required this.label,
+    this.lat,
+    this.lng,
   });
 
-  Map<String, dynamic> toJson() => {
-        'city': city,
-        'country': country,
-        'venue': venue,
-        'lat': lat,
-        'lng': lng,
-        'mapX': mapX,
-        'mapY': mapY,
-      };
+  /// Projects real GPS longitude (-180..180) onto stylized map X (0..100).
+  double get mapX => lng != null ? ((lng! + 180) / 360 * 100).clamp(4.0, 96.0) : 50.0;
 
-  factory PhotoPlace.fromJson(Map<String, dynamic> j) => PhotoPlace(
-        city: j['city'] as String,
-        country: j['country'] as String,
-        venue: j['venue'] as String,
-        lat: (j['lat'] as num).toDouble(),
-        lng: (j['lng'] as num).toDouble(),
-        mapX: (j['mapX'] as num).toDouble(),
-        mapY: (j['mapY'] as num).toDouble(),
-      );
+  /// Projects real GPS latitude (-90..90) onto stylized map Y (0..56).
+  double get mapY => lat != null ? ((90 - lat!) / 180 * 56).clamp(4.0, 52.0) : 28.0;
 }
 
-class PhotoExif {
-  final String camera;
-  final String lens;
-  final String aperture;
-  final String shutter;
-  final int iso;
-
-  const PhotoExif({
-    required this.camera,
-    required this.lens,
-    required this.aperture,
-    required this.shutter,
-    required this.iso,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'camera': camera,
-        'lens': lens,
-        'aperture': aperture,
-        'shutter': shutter,
-        'iso': iso,
-      };
-
-  factory PhotoExif.fromJson(Map<String, dynamic> j) => PhotoExif(
-        camera: j['camera'] as String,
-        lens: j['lens'] as String,
-        aperture: j['aperture'] as String,
-        shutter: j['shutter'] as String,
-        iso: (j['iso'] as num).toInt(),
-      );
-}
-
-class GalleryPhoto {
+class GalleryMedia {
   final String id;
+  final String? assetId; // PhotoManager AssetEntity ID
+  final AssetEntity? assetEntity;
+  final String? localFilePath; // Fallback when picked via image_picker
   String title;
-  final String path;
-  final bool isLocalFile;
+  final MediaKind kind;
+  final int durationSeconds;
   final double aspectRatio;
   final DateTime date;
   final String timeOfDay;
   final String season;
-  final PhotoPlace place;
-  final List<FaceBox> faces;
-  final String scene;
-  final String category;
-  final List<String> objects;
-  final String mood;
-  final String colorFamily;
-  final List<String> palette;
+  final String orientation; // Portrait | Landscape | Square
+  final String deviceAlbum;
+  final List<String> deviceAlbums;
+  final MediaPlace place;
+  final List<String> personIds;
+  final String category; // Camera | Video | Screenshot | WhatsApp | Download | Recording | Document | Other
   final List<String> tags;
-  final String caption;
   bool favorite;
   bool archived;
   bool trashed;
-  final int qualityScore;
-  final List<String> qualityFlags;
   final int width;
   final int height;
-  final double sizeMb;
-  final PhotoExif exif;
+  final String? mimeType;
 
-  GalleryPhoto({
+  GalleryMedia({
     required this.id,
+    this.assetId,
+    this.assetEntity,
+    this.localFilePath,
     required this.title,
-    required this.path,
-    this.isLocalFile = false,
+    required this.kind,
+    this.durationSeconds = 0,
     required this.aspectRatio,
     required this.date,
     required this.timeOfDay,
     required this.season,
+    required this.orientation,
+    required this.deviceAlbum,
+    this.deviceAlbums = const [],
     required this.place,
-    required this.faces,
-    required this.scene,
+    List<String>? personIds,
     required this.category,
-    required this.objects,
-    required this.mood,
-    required this.colorFamily,
-    required this.palette,
-    required this.tags,
-    required this.caption,
+    List<String>? tags,
     this.favorite = false,
     this.archived = false,
     this.trashed = false,
-    required this.qualityScore,
-    required this.qualityFlags,
     required this.width,
     required this.height,
-    required this.sizeMb,
-    required this.exif,
-  });
+    this.mimeType,
+  })  : personIds = personIds ?? [],
+        tags = tags ?? [];
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'path': path,
-        'isLocalFile': isLocalFile,
-        'aspectRatio': aspectRatio,
-        'date': date.toIso8601String(),
-        'timeOfDay': timeOfDay,
-        'season': season,
-        'place': place.toJson(),
-        'faces': faces.map((f) => f.toJson()).toList(),
-        'scene': scene,
-        'category': category,
-        'objects': objects,
-        'mood': mood,
-        'colorFamily': colorFamily,
-        'palette': palette,
-        'tags': tags,
-        'caption': caption,
-        'favorite': favorite,
-        'archived': archived,
-        'trashed': trashed,
-        'qualityScore': qualityScore,
-        'qualityFlags': qualityFlags,
-        'width': width,
-        'height': height,
-        'sizeMb': sizeMb,
-        'exif': exif.toJson(),
-      };
+  bool get isVideo => kind == MediaKind.video;
 
-  factory GalleryPhoto.fromJson(Map<String, dynamic> j) => GalleryPhoto(
-        id: j['id'] as String,
-        title: j['title'] as String,
-        path: j['path'] as String,
-        isLocalFile: j['isLocalFile'] as bool? ?? false,
-        aspectRatio: (j['aspectRatio'] as num).toDouble(),
-        date: DateTime.parse(j['date'] as String),
-        timeOfDay: j['timeOfDay'] as String,
-        season: j['season'] as String,
-        place: PhotoPlace.fromJson(j['place'] as Map<String, dynamic>),
-        faces: (j['faces'] as List)
-            .map((e) => FaceBox.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        scene: j['scene'] as String,
-        category: j['category'] as String,
-        objects: List<String>.from(j['objects'] as List),
-        mood: j['mood'] as String,
-        colorFamily: j['colorFamily'] as String,
-        palette: List<String>.from(j['palette'] as List),
-        tags: List<String>.from(j['tags'] as List),
-        caption: j['caption'] as String,
-        favorite: j['favorite'] as bool? ?? false,
-        archived: j['archived'] as bool? ?? false,
-        trashed: j['trashed'] as bool? ?? false,
-        qualityScore: (j['qualityScore'] as num).toInt(),
-        qualityFlags: List<String>.from(j['qualityFlags'] as List),
-        width: (j['width'] as num).toInt(),
-        height: (j['height'] as num).toInt(),
-        sizeMb: (j['sizeMb'] as num).toDouble(),
-        exif: PhotoExif.fromJson(j['exif'] as Map<String, dynamic>),
-      );
+  String get formattedDuration {
+    if (!isVideo || durationSeconds <= 0) return '';
+    final m = durationSeconds ~/ 60;
+    final s = durationSeconds % 60;
+    if (m >= 60) {
+      final h = m ~/ 60;
+      final rm = m % 60;
+      return '$h:${rm.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
 }
 
 class PhotoAlbum {
   final String id;
   String name;
   String desc;
-  final List<String> photoIds;
+  final List<String> mediaIds;
 
   PhotoAlbum({
     required this.id,
     required this.name,
     required this.desc,
-    required this.photoIds,
+    required this.mediaIds,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'desc': desc,
-        'photoIds': photoIds,
+        'mediaIds': mediaIds,
       };
 
   factory PhotoAlbum.fromJson(Map<String, dynamic> j) => PhotoAlbum(
         id: j['id'] as String,
         name: j['name'] as String,
         desc: j['desc'] as String? ?? '',
-        photoIds: List<String>.from(j['photoIds'] as List),
+        mediaIds: List<String>.from(j['mediaIds'] as List),
+      );
+}
+
+class MediaOverlay {
+  String? customTitle;
+  bool favorite;
+  bool archived;
+  bool trashed;
+  List<String> tags;
+  List<String> personIds;
+
+  MediaOverlay({
+    this.customTitle,
+    this.favorite = false,
+    this.archived = false,
+    this.trashed = false,
+    List<String>? tags,
+    List<String>? personIds,
+  })  : tags = tags ?? [],
+        personIds = personIds ?? [];
+
+  bool get isDefault =>
+      customTitle == null &&
+      !favorite &&
+      !archived &&
+      !trashed &&
+      tags.isEmpty &&
+      personIds.isEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'customTitle': customTitle,
+        'favorite': favorite,
+        'archived': archived,
+        'trashed': trashed,
+        'tags': tags,
+        'personIds': personIds,
+      };
+
+  factory MediaOverlay.fromJson(Map<String, dynamic> j) => MediaOverlay(
+        customTitle: j['customTitle'] as String?,
+        favorite: j['favorite'] as bool? ?? false,
+        archived: j['archived'] as bool? ?? false,
+        trashed: j['trashed'] as bool? ?? false,
+        tags: List<String>.from(j['tags'] as List? ?? const []),
+        personIds: List<String>.from(j['personIds'] as List? ?? const []),
       );
 }
 
 enum LibrarySection { all, favorites, archive, trash }
 
-enum GallerySort { newest, oldest, quality, title }
+enum GallerySort { newest, oldest, title, duration }
 
 class ActiveFilter {
   final String? personId;
   final List<String>? personIds;
-  final String? place;
-  final String? country;
+  final String? deviceAlbum;
   final String? timeOfDay;
   final String? season;
+  final String? year;
   final String? monthLabel;
-  final String? scene;
-  final String? object;
-  final String? mood;
-  final String? colorFamily;
   final String? category;
-  final String? qualityFlag;
-  final String? camera;
+  final String? orientation;
+  final String? tag;
+  final bool? gpsOnly;
   final String? albumId;
-  final List<String>? photoIds;
+  final List<String>? mediaIds;
   final String? label;
 
   const ActiveFilter({
     this.personId,
     this.personIds,
-    this.place,
-    this.country,
+    this.deviceAlbum,
     this.timeOfDay,
     this.season,
+    this.year,
     this.monthLabel,
-    this.scene,
-    this.object,
-    this.mood,
-    this.colorFamily,
     this.category,
-    this.qualityFlag,
-    this.camera,
+    this.orientation,
+    this.tag,
+    this.gpsOnly,
     this.albumId,
-    this.photoIds,
+    this.mediaIds,
     this.label,
   });
 
   bool get isEmpty =>
       personId == null &&
       (personIds == null || personIds!.isEmpty) &&
-      place == null &&
-      country == null &&
+      deviceAlbum == null &&
       timeOfDay == null &&
       season == null &&
+      year == null &&
       monthLabel == null &&
-      scene == null &&
-      object == null &&
-      mood == null &&
-      colorFamily == null &&
       category == null &&
-      qualityFlag == null &&
-      camera == null &&
+      orientation == null &&
+      tag == null &&
+      gpsOnly == null &&
       albumId == null &&
-      photoIds == null;
+      mediaIds == null;
 
   @override
   bool operator ==(Object other) =>
@@ -357,37 +255,31 @@ class ActiveFilter {
       other is ActiveFilter &&
           personId == other.personId &&
           listEquals(personIds, other.personIds) &&
-          place == other.place &&
-          country == other.country &&
+          deviceAlbum == other.deviceAlbum &&
           timeOfDay == other.timeOfDay &&
           season == other.season &&
+          year == other.year &&
           monthLabel == other.monthLabel &&
-          scene == other.scene &&
-          object == other.object &&
-          mood == other.mood &&
-          colorFamily == other.colorFamily &&
           category == other.category &&
-          qualityFlag == other.qualityFlag &&
-          camera == other.camera &&
+          orientation == other.orientation &&
+          tag == other.tag &&
+          gpsOnly == other.gpsOnly &&
           albumId == other.albumId &&
-          listEquals(photoIds, other.photoIds) &&
+          listEquals(mediaIds, other.mediaIds) &&
           label == other.label;
 
   @override
   int get hashCode => Object.hash(
         personId,
-        place,
-        country,
+        deviceAlbum,
         timeOfDay,
         season,
+        year,
         monthLabel,
-        scene,
-        object,
-        mood,
-        colorFamily,
         category,
-        qualityFlag,
-        camera,
+        orientation,
+        tag,
+        gpsOnly,
         albumId,
         label,
       );
@@ -395,7 +287,7 @@ class ActiveFilter {
 
 class AgentActionChip {
   final String label;
-  final String type; // 'tab' | 'filter_person' | 'filter_ids' | 'section' | 'album' | 'inspect' | 'rename_person' | 'prompt'
+  final String type;
   final dynamic payload;
 
   const AgentActionChip({

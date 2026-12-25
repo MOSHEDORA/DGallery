@@ -27,9 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>DGallery needs access to your photos to organize and categorize them by faces, places, time, and tags.</string>
+	<string>DGallery needs access to your photos and videos to organize them by time, albums, locations, people, and tags.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>DGallery uses the camera to capture new photos directly into your organized library.</string>
+	<string>DGallery uses the camera to capture new photos and videos directly into your organized library.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>DGallery uses the microphone when recording videos inside the app.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

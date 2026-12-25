@@ -7,21 +7,18 @@ import 'photo_image.dart';
 
 class AgentSheet extends StatefulWidget {
   final GalleryStore store;
-  final ValueChanged<String> onInspectPhoto;
-  final ValueChanged<String> onRenamePerson;
+  final ValueChanged<String> onInspectMedia;
 
   const AgentSheet({
     super.key,
     required this.store,
-    required this.onInspectPhoto,
-    required this.onRenamePerson,
+    required this.onInspectMedia,
   });
 
   static void show(
     BuildContext context, {
     required GalleryStore store,
-    required ValueChanged<String> onInspectPhoto,
-    required ValueChanged<String> onRenamePerson,
+    required ValueChanged<String> onInspectMedia,
     String? initialPrompt,
   }) {
     if (initialPrompt != null && initialPrompt.trim().isNotEmpty) {
@@ -34,8 +31,7 @@ class AgentSheet extends StatefulWidget {
       backgroundColor: Colors.transparent,
       builder: (_) => AgentSheet(
         store: store,
-        onInspectPhoto: onInspectPhoto,
-        onRenamePerson: onRenamePerson,
+        onInspectMedia: onInspectMedia,
       ),
     );
   }
@@ -78,12 +74,8 @@ class _AgentSheetState extends State<AgentSheet> {
         store.openSection(chip.payload as LibrarySection);
         Navigator.pop(context);
         break;
-      case 'filter_person':
-        store.applyFilter(ActiveFilter(personId: chip.payload as String));
-        Navigator.pop(context);
-        break;
       case 'filter_ids':
-        store.applyFilter(ActiveFilter(photoIds: List<String>.from(chip.payload as List), label: 'Agent result'));
+        store.applyFilter(ActiveFilter(mediaIds: List<String>.from(chip.payload as List), label: 'Agent result'));
         Navigator.pop(context);
         break;
       case 'album':
@@ -92,10 +84,7 @@ class _AgentSheetState extends State<AgentSheet> {
         break;
       case 'inspect':
         Navigator.pop(context);
-        widget.onInspectPhoto(chip.payload as String);
-        break;
-      case 'rename_person':
-        widget.onRenamePerson(chip.payload as String);
+        widget.onInspectMedia(chip.payload as String);
         break;
     }
   }
@@ -143,15 +132,11 @@ class _AgentSheetState extends State<AgentSheet> {
           ),
           child: Column(
             children: [
-              // Handle + header
               const SizedBox(height: 10),
               Container(
                 width: 40,
                 height: 4,
-                decoration: BoxDecoration(
-                  color: scheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(99),
-                ),
+                decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(99)),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
@@ -172,7 +157,7 @@ class _AgentSheetState extends State<AgentSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('DGallery Agent', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                          Text('Answers · Filters · Undoable edits', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                          Text('Real device images & videos · Undoable', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                         ],
                       ),
                     ),
@@ -201,7 +186,6 @@ class _AgentSheetState extends State<AgentSheet> {
               ),
               Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
 
-              // Message stream
               Expanded(
                 child: ListView.separated(
                   controller: _scroll,
@@ -230,7 +214,7 @@ class _AgentSheetState extends State<AgentSheet> {
                       );
                     }
 
-                    final thumbs = m.previewIds.take(6).map(store.photoById).whereType<GalleryPhoto>().toList();
+                    final thumbs = m.previewIds.take(6).map(store.mediaById).whereType<GalleryMedia>().toList();
                     return Align(
                       alignment: Alignment.centerLeft,
                       child: Container(
@@ -268,10 +252,7 @@ class _AgentSheetState extends State<AgentSheet> {
                                     const Icon(Icons.check_circle, color: Colors.teal, size: 15),
                                     const SizedBox(width: 6),
                                     Expanded(
-                                      child: Text(
-                                        m.receipt!,
-                                        style: const TextStyle(color: Colors.teal, fontSize: 12, fontWeight: FontWeight.w600),
-                                      ),
+                                      child: Text(m.receipt!, style: const TextStyle(color: Colors.teal, fontSize: 12, fontWeight: FontWeight.w600)),
                                     ),
                                     if (m.canUndo && store.canUndo)
                                       GestureDetector(
@@ -296,17 +277,26 @@ class _AgentSheetState extends State<AgentSheet> {
                                   itemCount: thumbs.length,
                                   separatorBuilder: (_, _) => const SizedBox(width: 6),
                                   itemBuilder: (_, idx) {
-                                    final ph = thumbs[idx];
+                                    final item = thumbs[idx];
                                     return GestureDetector(
                                       onTap: () {
                                         Navigator.pop(context);
-                                        widget.onInspectPhoto(ph.id);
+                                        widget.onInspectMedia(item.id);
                                       },
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(8),
                                         child: SizedBox(
-                                          width: 82,
-                                          child: DGalleryImage(path: ph.path, isLocalFile: ph.isLocalFile),
+                                          width: 78,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              DGalleryMediaImage(media: item, thumbSize: 220),
+                                              if (item.isVideo)
+                                                const Center(
+                                                  child: Icon(Icons.play_circle_fill, color: Colors.white, size: 22),
+                                                ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     );
@@ -336,7 +326,6 @@ class _AgentSheetState extends State<AgentSheet> {
                 ),
               ),
 
-              // Suggested prompts horizontal strip
               Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
               SizedBox(
                 height: 44,
@@ -356,7 +345,6 @@ class _AgentSheetState extends State<AgentSheet> {
                 ),
               ),
 
-              // Input bar
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                 child: Row(
@@ -367,7 +355,7 @@ class _AgentSheetState extends State<AgentSheet> {
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
                         decoration: InputDecoration(
-                          hintText: 'Ask or tell me to do anything…',
+                          hintText: 'Ask about your photos & videos…',
                           filled: true,
                           fillColor: scheme.surfaceContainerLow,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
