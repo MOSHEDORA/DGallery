@@ -3,7 +3,9 @@ import 'gallery_store.dart';
 
 class _ParsedEntities {
   final List<String> personIds = [];
+  PeopleGroupFilter? peopleGroup;
   final List<String> deviceAlbums = [];
+  final List<String> cities = [];
   final List<String> timesOfDay = [];
   final List<String> seasons = [];
   final List<String> years = [];
@@ -23,7 +25,9 @@ class _ParsedEntities {
 
   bool get hasCriteria =>
       personIds.isNotEmpty ||
+      peopleGroup != null ||
       deviceAlbums.isNotEmpty ||
+      cities.isNotEmpty ||
       timesOfDay.isNotEmpty ||
       seasons.isNotEmpty ||
       years.isNotEmpty ||
@@ -42,17 +46,16 @@ class _ParsedEntities {
 
 class AiAgentService {
   static const List<String> suggestedPrompts = [
+    'Show single photos',
+    'Show two person photos',
+    'Show group photos',
+    'Show smiling photos',
     'Summarize my gallery',
-    'Show videos',
-    'Show photos only',
-    'Show screenshots',
-    'Show camera photos',
-    'Show night photos',
     'Show GPS photos',
-    'How many videos do I have?',
-    'Total video duration',
-    'Favorite them',
-    'Rescan device',
+    'Show videos',
+    'Show screenshots',
+    'Scan faces',
+    'Scan locations',
   ];
 
   static String _uid() => 'm_${DateTime.now().microsecondsSinceEpoch}';
@@ -62,6 +65,21 @@ class AiAgentService {
     final e = _ParsedEntities();
     e.usesContext = RegExp(r'\b(them|those|these|current|shown|above|selected|same)\b').hasMatch(q);
     e.wantsAll = RegExp(r'\b(all photos|all media|every photo|everything|whole library|entire gallery)\b').hasMatch(q);
+
+    // Auto-detected People Groups
+    if (RegExp(r'\b(group\s*photos?|group\s*shots?|groups|3\+\s*people|three\s*or\s*more)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.group;
+    } else if (RegExp(r'\b(two[\s-]*person|two[\s-]*people|2[\s-]*person|2[\s-]*people|couple|couples|duo)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.twoPeople;
+    } else if (RegExp(r'\b(single[\s-]*photos?|solo[\s-]*photos?|solo|selfie|selfies|one[\s-]*person|1[\s-]*person)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.single;
+    } else if (RegExp(r'\b(smiling|smile|smiles|happy faces?)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.smiling;
+    } else if (RegExp(r'\b(no[\s-]*people|without[\s-]*people|empty scenes?|no faces?)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.noPeople;
+    } else if (RegExp(r'\b(with[\s-]*people|people[\s-]*photos?|faces?\s*photos?|portraits?)\b').hasMatch(q)) {
+      e.peopleGroup = PeopleGroupFilter.allWithPeople;
+    }
 
     // Media kind
     if (RegExp(r'\b(video|videos|clip|clips|movie|movies|recording|recordings)\b').hasMatch(q)) {
@@ -87,12 +105,20 @@ class AiAgentService {
       }
     }
 
+    // Reverse-geocoded cities & countries
+    final knownPlaces = <String>{};
+    for (final m in store.items) {
+      if (m.place.city != null && m.place.city!.length >= 3) knownPlaces.add(m.place.city!);
+      if (m.place.country != null && m.place.country!.length >= 3) knownPlaces.add(m.place.country!);
+    }
+    for (final pl in knownPlaces) {
+      if (q.contains(pl.toLowerCase())) e.cities.add(pl);
+    }
+
     // Device folders / albums
     for (final alb in store.deviceAlbums) {
       final n = alb.name.toLowerCase();
-      if (n.length >= 3 && q.contains(n)) {
-        e.deviceAlbums.add(alb.name);
-      }
+      if (n.length >= 3 && q.contains(n)) e.deviceAlbums.add(alb.name);
     }
 
     // Categories
@@ -122,7 +148,9 @@ class AiAgentService {
     }
 
     // Orientation
-    if (RegExp(r'\b(portrait|vertical|tall)\b').hasMatch(q)) e.orientations.add('Portrait');
+    if (RegExp(r'\b(portrait|vertical|tall)\b').hasMatch(q) && e.peopleGroup != PeopleGroupFilter.allWithPeople) {
+      e.orientations.add('Portrait');
+    }
     if (RegExp(r'\b(landscape|horizontal|wide)\b').hasMatch(q)) e.orientations.add('Landscape');
     if (RegExp(r'\bsquare\b').hasMatch(q)) e.orientations.add('Square');
 
@@ -136,15 +164,13 @@ class AiAgentService {
     if (RegExp(r'\barchived\b').hasMatch(q)) e.archivedOnly = true;
     if (RegExp(r'\b(trashed|deleted)\b').hasMatch(q)) e.trashedOnly = true;
 
-    // Custom tags present in library
+    // Custom tags
     final knownTags = store.items.expand((m) => m.tags).toSet();
     for (final tg in knownTags) {
-      if (tg.length >= 2 && RegExp('\\b${RegExp.escape(tg.toLowerCase())}\\b').hasMatch(q)) {
-        e.tags.add(tg);
-      }
+      if (tg.length >= 2 && RegExp('\\b${RegExp.escape(tg.toLowerCase())}\\b').hasMatch(q)) e.tags.add(tg);
     }
 
-    // Specific title matches
+    // Title matches
     for (final m in store.items) {
       final t = m.title.toLowerCase();
       if (t.length >= 4 && q.contains(t)) e.matchedIds.add(m.id);
@@ -175,10 +201,36 @@ class AiAgentService {
 
     if (e.wantsAll && !e.hasCriteria) return pool;
 
+    if (e.peopleGroup != null) {
+      pool = pool.where((m) {
+        if (m.isVideo) return false;
+        final c = m.faceCount;
+        if (c == null) return false;
+        switch (e.peopleGroup!) {
+          case PeopleGroupFilter.allWithPeople:
+            return c >= 1;
+          case PeopleGroupFilter.single:
+            return c == 1;
+          case PeopleGroupFilter.twoPeople:
+            return c == 2;
+          case PeopleGroupFilter.group:
+            return c >= 3;
+          case PeopleGroupFilter.smiling:
+            return m.hasSmilingFace;
+          case PeopleGroupFilter.noPeople:
+            return c == 0;
+        }
+      }).toList();
+    }
     if (e.onlyKind != null) pool = pool.where((m) => m.kind == e.onlyKind).toList();
     if (e.longVideoOnly) pool = pool.where((m) => m.isVideo && m.durationSeconds >= 60).toList();
     if (e.shortVideoOnly) pool = pool.where((m) => m.isVideo && m.durationSeconds > 0 && m.durationSeconds < 30).toList();
     if (e.personIds.isNotEmpty) pool = pool.where((m) => e.personIds.every(m.personIds.contains)).toList();
+    if (e.cities.isNotEmpty) {
+      pool = pool.where((m) => e.cities.any((ci) =>
+          (m.place.city?.toLowerCase() == ci.toLowerCase()) ||
+          (m.place.country?.toLowerCase() == ci.toLowerCase()))).toList();
+    }
     if (e.deviceAlbums.isNotEmpty) {
       pool = pool.where((m) => e.deviceAlbums.any((a) => m.deviceAlbum == a || m.deviceAlbums.contains(a))).toList();
     }
@@ -213,14 +265,30 @@ class AiAgentService {
       return;
     }
 
-    // 2. Rescan Device
-    if (RegExp(r'\b(rescan|refresh|sync|reload)\b').hasMatch(q)) {
-      store.scanDeviceMedia(requestPermission: true);
+    // 2. Scan faces / Scan locations / Rescan device
+    if (RegExp(r'\bscan\s+(faces?|people)\b').hasMatch(q)) {
+      store.analyzeAllFaces(force: true);
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'Rescanning your device\'s internal **images & videos**…',
+        text: 'Running on-device **ML Kit face detection** to categorize Single, Two-Person, Group, and Smiling photos…',
+        actions: const [AgentActionChip(label: 'Open People', type: 'tab', payload: 1)],
       ));
+      return;
+    }
+    if (RegExp(r'\bscan\s+(locations?|gps|places)\b').hasMatch(q)) {
+      store.resolveAllLocations(force: true);
+      store.addMessage(AgentMessage(
+        id: _uid(),
+        isUser: false,
+        text: 'Scanning **GPS EXIF coordinates** (`latlngAsync` + file EXIF) and resolving city names…',
+        actions: const [AgentActionChip(label: 'Open Places', type: 'tab', payload: 2)],
+      ));
+      return;
+    }
+    if (RegExp(r'\b(rescan|refresh|sync|reload)\b').hasMatch(q)) {
+      store.scanDeviceMedia(requestPermission: true);
+      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Rescanning device images, videos, faces, and GPS locations…'));
       return;
     }
 
@@ -235,7 +303,7 @@ class AiAgentService {
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'Restored **$count** item${count == 1 ? '' : 's'} back to your library.',
+        text: 'Restored **$count** item${count == 1 ? '' : 's'}.',
         receipt: 'Restored $count item(s)',
         canUndo: true,
       ));
@@ -351,7 +419,7 @@ class AiAgentService {
       }
     }
 
-    // 8. Move to virtual Trash (safe — does not delete real device files unless confirmed in Trash view)
+    // 8. Move to virtual Trash
     if (RegExp(r'^(move\s+.+\s+to\s+trash|delete|trash|remove)\b').hasMatch(q) && !q.contains('album') && !q.contains('tag')) {
       final stripped = text.replaceFirst(RegExp(r'^(move|delete|trash|remove)\s+', caseSensitive: false), '').replaceFirst(RegExp(r'\s+to\s+trash$', caseSensitive: false), '');
       final targets = _resolve(store, _parse(store, stripped));
@@ -369,7 +437,7 @@ class AiAgentService {
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'Moved **${targets.length}** item${targets.length == 1 ? '' : 's'} to DGallery **Trash**. Your original device files are untouched until you delete them permanently inside Trash.',
+        text: 'Moved **${targets.length}** item${targets.length == 1 ? '' : 's'} to DGallery **Trash**.',
         receipt: 'Trashed ${targets.length} item(s)',
         canUndo: true,
         previewIds: targets.map((m) => m.id).toList(),
@@ -378,29 +446,7 @@ class AiAgentService {
       return;
     }
 
-    // 9. Archive / Unarchive
-    if (RegExp(r'^(archive|unarchive)\b').hasMatch(q)) {
-      final unarch = q.startsWith('unarchive');
-      final targets = _resolve(store, _parse(store, text.replaceFirst(RegExp(r'^(archive|unarchive)\s*', caseSensitive: false), '')), includeArchived: unarch);
-      if (targets.isNotEmpty) {
-        store.pushHistory('${unarch ? 'Unarchive' : 'Archive'} ${targets.length}');
-        for (final m in targets) {
-          m.archived = !unarch;
-        }
-        store.syncOverlaysFromItems();
-        store.addMessage(AgentMessage(
-          id: _uid(),
-          isUser: false,
-          text: '${unarch ? 'Unarchived' : 'Archived'} **${targets.length}** item${targets.length == 1 ? '' : 's'}.',
-          receipt: '${unarch ? 'Unarchived' : 'Archived'} ${targets.length}',
-          canUndo: true,
-          previewIds: targets.map((m) => m.id).toList(),
-        ));
-        return;
-      }
-    }
-
-    // 10. Navigation
+    // 9. Navigation
     if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?(people|faces)\b').hasMatch(q)) {
       store.setTab(1);
       store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **People**.'));
@@ -428,28 +474,31 @@ class AiAgentService {
       return;
     }
 
-    // 11. Real Device Library Q&A / Analytics
+    // 10. Q&A / Analytics
     final active = store.activeItems;
     final imgCount = active.where((m) => !m.isVideo).length;
     final vidItems = active.where((m) => m.isVideo).toList();
     final totalVidSec = vidItems.fold<int>(0, (acc, v) => acc + v.durationSeconds);
 
     if (RegExp(r'\b(summarize|summary|overview|stats|insights)\b').hasMatch(q)) {
+      final solo = store.itemsForPeopleGroup(PeopleGroupFilter.single).length;
+      final duo = store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).length;
+      final grp = store.itemsForPeopleGroup(PeopleGroupFilter.group).length;
+      final smile = store.itemsForPeopleGroup(PeopleGroupFilter.smiling).length;
       final gpsCount = active.where((m) => m.place.hasLocation).length;
-      final ssCount = active.where((m) => m.category == 'Screenshot').length;
-      final favCount = active.where((m) => m.favorite).length;
-      final folders = store.deviceAlbums.take(5).map((a) => '${a.name} (${a.count})').join(', ');
+      final cities = store.citySummaries.take(4).map((c) => '${c.city} (${c.count})').join(', ');
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
         text: '**Device Library Summary**\n'
-            '• **${active.length}** total items (**$imgCount** photos, **${vidItems.length}** videos · ${GalleryStore.formatTotalDuration(totalVidSec)})\n'
-            '• **Favorites**: $favCount · **Screenshots**: $ssCount · **GPS-tagged**: $gpsCount\n'
-            '• **People labeled**: ${store.people.length} · **Custom albums**: ${store.albums.length}\n'
-            '• **Top folders**: ${folders.isEmpty ? 'None found' : folders}',
-        actions: vidItems.isNotEmpty
-            ? const [AgentActionChip(label: 'Show videos', type: 'prompt', payload: 'Show videos')]
-            : const [],
+            '• **${active.length}** total (**$imgCount** photos, **${vidItems.length}** videos · ${GalleryStore.formatTotalDuration(totalVidSec)})\n'
+            '• **People**: $solo Single · $duo Two-Person · $grp Group · $smile Smiling\n'
+            '• **Locations**: $gpsCount GPS-tagged${cities.isNotEmpty ? ' ($cities)' : ''}\n'
+            '• **Custom albums**: ${store.albums.length} · **Labeled people**: ${store.people.length}',
+        actions: const [
+          AgentActionChip(label: 'Single photos', type: 'prompt', payload: 'Show single photos'),
+          AgentActionChip(label: 'Group photos', type: 'prompt', payload: 'Show group photos'),
+        ],
       ));
       return;
     }
@@ -458,7 +507,7 @@ class AiAgentService {
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'You have **${vidItems.length}** video${vidItems.length == 1 ? '' : 's'} with a total duration of **${GalleryStore.formatTotalDuration(totalVidSec)}**.',
+        text: 'You have **${vidItems.length}** video${vidItems.length == 1 ? '' : 's'} totaling **${GalleryStore.formatTotalDuration(totalVidSec)}**.',
         previewIds: vidItems.take(6).map((v) => v.id).toList(),
       ));
       return;
@@ -472,31 +521,14 @@ class AiAgentService {
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'Found **${matches.length}** matching item${matches.length == 1 ? '' : 's'} on your device.',
+        text: 'Found **${matches.length}** matching item${matches.length == 1 ? '' : 's'}.',
         previewIds: ids,
         actions: ids.isNotEmpty ? [AgentActionChip(label: 'Show in gallery', type: 'filter_ids', payload: ids)] : const [],
       ));
       return;
     }
 
-    if (q.startsWith('when')) {
-      final matches = _resolve(store, _parse(store, q));
-      if (matches.isNotEmpty) {
-        final pick = RegExp(r'\b(first|oldest|earliest)\b').hasMatch(q) ? matches.last : matches.first;
-        store.addMessage(AgentMessage(
-          id: _uid(),
-          isUser: false,
-          text: '**${pick.title}** (${pick.isVideo ? 'Video ${pick.formattedDuration}' : 'Photo'}) was taken on **${GalleryStore.formatShortDate(pick.date)}** in **${pick.deviceAlbum}** (${pick.timeOfDay}).',
-          previewIds: [pick.id],
-          actions: [AgentActionChip(label: 'Open item', type: 'inspect', payload: pick.id)],
-        ));
-      } else {
-        store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'No matching items found.'));
-      }
-      return;
-    }
-
-    // 12. Natural Search / Filter
+    // 11. Natural Search / Filter
     final ents = _parse(store, q);
     if (ents.hasCriteria || RegExp(r'^(show|find|filter|display|search|get)\b').hasMatch(q)) {
       final matches = _resolve(store, ents);
@@ -507,14 +539,16 @@ class AiAgentService {
         store.addMessage(AgentMessage(
           id: _uid(),
           isUser: false,
-          text: 'Showing **${matches.length}** matching item${matches.length == 1 ? '' : 's'}. You can follow up with *"favorite them"*, *"tag them trip"*, or *"create album … with them"*.',
+          text: 'Showing **${matches.length}** matching item${matches.length == 1 ? '' : 's'}. Follow up with *"favorite them"*, *"tag them trip"*, or *"create album … with them"*.',
           previewIds: ids,
         ));
       } else {
         store.addMessage(AgentMessage(
           id: _uid(),
           isUser: false,
-          text: 'No device items matched **"$text"**. Try *"Show videos"*, *"Show screenshots"*, *"Show camera photos"*, *"Show night photos"*, or a folder name.',
+          text: ents.peopleGroup != null && store.isAnalyzingFaces
+              ? 'Still scanning faces (${store.faceDone}/${store.faceTotal}) — try again in a few seconds!'
+              : 'No items matched **"$text"**. Try *"Scan faces"*, *"Scan locations"*, *"Show single photos"*, *"Show group photos"*, or *"Show videos"*.',
         ));
       }
       return;
@@ -524,10 +558,10 @@ class AiAgentService {
       id: _uid(),
       isUser: false,
       text: 'Try asking:\n'
-          '• **"Summarize my gallery"**\n'
-          '• **"Show videos"** or **"Show screenshots"**\n'
-          '• **"Show GPS photos"**\n'
-          '• **"Create album Trip with 2026"**',
+          '• **"Show single photos"** / **"Show two person photos"** / **"Show group photos"**\n'
+          '• **"Show smiling photos"** / **"Scan faces"**\n'
+          '• **"Show GPS photos"** / **"Scan locations"**\n'
+          '• **"Summarize my gallery"**',
     ));
   }
 }

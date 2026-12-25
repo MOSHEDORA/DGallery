@@ -7,6 +7,48 @@ enum MediaTypeFilter { all, photos, videos }
 
 enum PermissionState { loading, granted, limited, denied }
 
+enum PeopleGroupFilter {
+  allWithPeople,
+  single,
+  twoPeople,
+  group,
+  smiling,
+  noPeople,
+}
+
+class DetectedFaceBox {
+  /// Normalized 0..1 coordinates relative to the image frame.
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final bool smiling;
+
+  const DetectedFaceBox({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.smiling = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+        'smiling': smiling,
+      };
+
+  factory DetectedFaceBox.fromJson(Map<String, dynamic> j) => DetectedFaceBox(
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        w: (j['w'] as num).toDouble(),
+        h: (j['h'] as num).toDouble(),
+        smiling: j['smiling'] as bool? ?? false,
+      );
+}
+
 class PersonCluster {
   final String id;
   String name;
@@ -36,17 +78,36 @@ class PersonCluster {
 }
 
 class MediaPlace {
-  final bool hasLocation;
-  String label; // device folder / custom location label
-  final double? lat;
-  final double? lng;
+  bool hasLocation;
+  String label; // readable city/country or device folder
+  String? city;
+  String? region;
+  String? country;
+  double? lat;
+  double? lng;
 
   MediaPlace({
     required this.hasLocation,
     required this.label,
+    this.city,
+    this.region,
+    this.country,
     this.lat,
     this.lng,
   });
+
+  String get displayPlace {
+    if (city != null && city!.isNotEmpty) {
+      if (country != null && country!.isNotEmpty) return '$city, $country';
+      return city!;
+    }
+    if (region != null && region!.isNotEmpty) return region!;
+    if (country != null && country!.isNotEmpty) return country!;
+    if (hasLocation && lat != null && lng != null) {
+      return '${lat!.toStringAsFixed(3)}°, ${lng!.toStringAsFixed(3)}°';
+    }
+    return label;
+  }
 
   /// Projects real GPS longitude (-180..180) onto stylized map X (0..100).
   double get mapX => lng != null ? ((lng! + 180) / 360 * 100).clamp(4.0, 96.0) : 50.0;
@@ -57,9 +118,9 @@ class MediaPlace {
 
 class GalleryMedia {
   final String id;
-  final String? assetId; // PhotoManager AssetEntity ID
+  final String? assetId;
   final AssetEntity? assetEntity;
-  final String? localFilePath; // Fallback when picked via image_picker
+  final String? localFilePath;
   String title;
   final MediaKind kind;
   final int durationSeconds;
@@ -67,12 +128,12 @@ class GalleryMedia {
   final DateTime date;
   final String timeOfDay;
   final String season;
-  final String orientation; // Portrait | Landscape | Square
+  final String orientation;
   final String deviceAlbum;
   final List<String> deviceAlbums;
   final MediaPlace place;
   final List<String> personIds;
-  final String category; // Camera | Video | Screenshot | WhatsApp | Download | Recording | Document | Other
+  final String category;
   final List<String> tags;
   bool favorite;
   bool archived;
@@ -80,6 +141,11 @@ class GalleryMedia {
   final int width;
   final int height;
   final String? mimeType;
+
+  // On-device ML Kit face detection results (null = not scanned yet)
+  int? faceCount;
+  bool hasSmilingFace;
+  List<DetectedFaceBox> detectedFaces;
 
   GalleryMedia({
     required this.id,
@@ -106,10 +172,23 @@ class GalleryMedia {
     required this.width,
     required this.height,
     this.mimeType,
+    this.faceCount,
+    this.hasSmilingFace = false,
+    List<DetectedFaceBox>? detectedFaces,
   })  : personIds = personIds ?? [],
-        tags = tags ?? [];
+        tags = tags ?? [],
+        detectedFaces = detectedFaces ?? [];
 
   bool get isVideo => kind == MediaKind.video;
+
+  String get peopleGroupLabel {
+    final c = faceCount;
+    if (c == null) return 'Not scanned';
+    if (c == 0) return 'No People';
+    if (c == 1) return 'Single Photo';
+    if (c == 2) return 'Two-Person Photo';
+    return 'Group Photo ($c)';
+  }
 
   String get formattedDuration {
     if (!isVideo || durationSeconds <= 0) return '';
@@ -160,6 +239,20 @@ class MediaOverlay {
   List<String> tags;
   List<String> personIds;
 
+  // Cached ML face detection results
+  bool faceScanned;
+  int? faceCount;
+  bool hasSmilingFace;
+  List<DetectedFaceBox> detectedFaces;
+
+  // Cached real GPS / reverse-geocoded or manually set location
+  bool locationChecked;
+  double? lat;
+  double? lng;
+  String? city;
+  String? region;
+  String? country;
+
   MediaOverlay({
     this.customTitle,
     this.favorite = false,
@@ -167,8 +260,19 @@ class MediaOverlay {
     this.trashed = false,
     List<String>? tags,
     List<String>? personIds,
+    this.faceScanned = false,
+    this.faceCount,
+    this.hasSmilingFace = false,
+    List<DetectedFaceBox>? detectedFaces,
+    this.locationChecked = false,
+    this.lat,
+    this.lng,
+    this.city,
+    this.region,
+    this.country,
   })  : tags = tags ?? [],
-        personIds = personIds ?? [];
+        personIds = personIds ?? [],
+        detectedFaces = detectedFaces ?? [];
 
   bool get isDefault =>
       customTitle == null &&
@@ -176,7 +280,10 @@ class MediaOverlay {
       !archived &&
       !trashed &&
       tags.isEmpty &&
-      personIds.isEmpty;
+      personIds.isEmpty &&
+      !faceScanned &&
+      !locationChecked &&
+      city == null;
 
   Map<String, dynamic> toJson() => {
         'customTitle': customTitle,
@@ -185,6 +292,16 @@ class MediaOverlay {
         'trashed': trashed,
         'tags': tags,
         'personIds': personIds,
+        'faceScanned': faceScanned,
+        'faceCount': faceCount,
+        'hasSmilingFace': hasSmilingFace,
+        'detectedFaces': detectedFaces.map((f) => f.toJson()).toList(),
+        'locationChecked': locationChecked,
+        'lat': lat,
+        'lng': lng,
+        'city': city,
+        'region': region,
+        'country': country,
       };
 
   factory MediaOverlay.fromJson(Map<String, dynamic> j) => MediaOverlay(
@@ -194,6 +311,18 @@ class MediaOverlay {
         trashed: j['trashed'] as bool? ?? false,
         tags: List<String>.from(j['tags'] as List? ?? const []),
         personIds: List<String>.from(j['personIds'] as List? ?? const []),
+        faceScanned: j['faceScanned'] as bool? ?? false,
+        faceCount: (j['faceCount'] as num?)?.toInt(),
+        hasSmilingFace: j['hasSmilingFace'] as bool? ?? false,
+        detectedFaces: (j['detectedFaces'] as List? ?? const [])
+            .map((e) => DetectedFaceBox.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        locationChecked: j['locationChecked'] as bool? ?? false,
+        lat: (j['lat'] as num?)?.toDouble(),
+        lng: (j['lng'] as num?)?.toDouble(),
+        city: j['city'] as String?,
+        region: j['region'] as String?,
+        country: j['country'] as String?,
       );
 }
 
@@ -204,7 +333,9 @@ enum GallerySort { newest, oldest, title, duration }
 class ActiveFilter {
   final String? personId;
   final List<String>? personIds;
+  final PeopleGroupFilter? peopleGroup;
   final String? deviceAlbum;
+  final String? city;
   final String? timeOfDay;
   final String? season;
   final String? year;
@@ -220,7 +351,9 @@ class ActiveFilter {
   const ActiveFilter({
     this.personId,
     this.personIds,
+    this.peopleGroup,
     this.deviceAlbum,
+    this.city,
     this.timeOfDay,
     this.season,
     this.year,
@@ -237,7 +370,9 @@ class ActiveFilter {
   bool get isEmpty =>
       personId == null &&
       (personIds == null || personIds!.isEmpty) &&
+      peopleGroup == null &&
       deviceAlbum == null &&
+      city == null &&
       timeOfDay == null &&
       season == null &&
       year == null &&
@@ -255,7 +390,9 @@ class ActiveFilter {
       other is ActiveFilter &&
           personId == other.personId &&
           listEquals(personIds, other.personIds) &&
+          peopleGroup == other.peopleGroup &&
           deviceAlbum == other.deviceAlbum &&
+          city == other.city &&
           timeOfDay == other.timeOfDay &&
           season == other.season &&
           year == other.year &&
@@ -271,7 +408,9 @@ class ActiveFilter {
   @override
   int get hashCode => Object.hash(
         personId,
+        peopleGroup,
         deviceAlbum,
+        city,
         timeOfDay,
         season,
         year,

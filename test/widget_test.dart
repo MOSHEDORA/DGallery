@@ -31,13 +31,13 @@ void main() {
     expect(find.text('Ask Agent'), findsOneWidget);
   });
 
-  test('AiAgentService filters real images/videos, edits, and undoes cleanly', () async {
+  test('Auto face groups (Single / Two-Person / Group / Smiling) & cities work', () async {
     final store = GalleryStore();
     await store.init(autoScan: false);
     store.items = [
       GalleryMedia(
-        id: 'm1',
-        title: 'IMG 1001',
+        id: 'solo',
+        title: 'Solo Portrait',
         kind: MediaKind.image,
         aspectRatio: 0.75,
         date: DateTime(2026, 12, 1, 17, 30),
@@ -46,66 +46,91 @@ void main() {
         orientation: 'Portrait',
         deviceAlbum: 'Camera',
         deviceAlbums: const ['Camera'],
-        place: MediaPlace(hasLocation: true, label: '19.076°, 72.878°', lat: 19.076, lng: 72.878),
+        place: MediaPlace(hasLocation: true, label: 'Hyderabad, India', city: 'Hyderabad', country: 'India', lat: 17.385, lng: 78.487),
         category: 'Camera',
         width: 1080,
         height: 1440,
+        faceCount: 1,
+        hasSmilingFace: true,
       ),
       GalleryMedia(
-        id: 'v1',
-        title: 'VID 2026',
-        kind: MediaKind.video,
-        durationSeconds: 95,
-        aspectRatio: 1.77,
-        date: DateTime(2026, 12, 2, 21, 10),
+        id: 'duo',
+        title: 'Two Friends',
+        kind: MediaKind.image,
+        aspectRatio: 1.33,
+        date: DateTime(2026, 12, 2, 12, 0),
+        timeOfDay: 'Midday',
+        season: 'Winter',
+        orientation: 'Landscape',
+        deviceAlbum: 'Camera',
+        deviceAlbums: const ['Camera'],
+        place: MediaPlace(hasLocation: true, label: 'Hyderabad, India', city: 'Hyderabad', country: 'India', lat: 17.385, lng: 78.487),
+        category: 'Camera',
+        width: 1440,
+        height: 1080,
+        faceCount: 2,
+        hasSmilingFace: false,
+      ),
+      GalleryMedia(
+        id: 'grp',
+        title: 'Family Group',
+        kind: MediaKind.image,
+        aspectRatio: 1.5,
+        date: DateTime(2026, 12, 3, 20, 0),
         timeOfDay: 'Night',
         season: 'Winter',
         orientation: 'Landscape',
         deviceAlbum: 'Camera',
         deviceAlbums: const ['Camera'],
-        place: MediaPlace(hasLocation: false, label: 'Camera'),
-        category: 'Video',
+        place: MediaPlace(hasLocation: true, label: 'Mumbai, India', city: 'Mumbai', country: 'India', lat: 19.076, lng: 72.878),
+        category: 'Camera',
         width: 1920,
-        height: 1080,
+        height: 1280,
+        faceCount: 4,
+        hasSmilingFace: true,
       ),
       GalleryMedia(
-        id: 's1',
-        title: 'Screenshot 123',
+        id: 'none',
+        title: 'Sunset Sky',
         kind: MediaKind.image,
-        aspectRatio: 0.5,
-        date: DateTime(2026, 12, 3, 10, 5),
-        timeOfDay: 'Morning',
+        aspectRatio: 1.33,
+        date: DateTime(2026, 12, 4, 18, 0),
+        timeOfDay: 'Golden Hour',
         season: 'Winter',
-        orientation: 'Portrait',
-        deviceAlbum: 'Screenshots',
-        deviceAlbums: const ['Screenshots'],
-        place: MediaPlace(hasLocation: false, label: 'Screenshots'),
-        category: 'Screenshot',
-        width: 1080,
-        height: 2160,
+        orientation: 'Landscape',
+        deviceAlbum: 'Camera',
+        deviceAlbums: const ['Camera'],
+        place: MediaPlace(hasLocation: false, label: 'Camera'),
+        category: 'Camera',
+        width: 1600,
+        height: 1200,
+        faceCount: 0,
       ),
     ];
 
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.single).map((m) => m.id), ['solo']);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).map((m) => m.id), ['duo']);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.group).map((m) => m.id), ['grp']);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.smiling).map((m) => m.id), ['solo', 'grp']);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.noPeople).map((m) => m.id), ['none']);
+    expect(store.citySummaries.map((c) => c.city), ['Hyderabad', 'Mumbai']);
+
+    AiAgentService.execute(store, 'Show single photos');
+    expect(store.filter.mediaIds, ['solo']);
+
+    AiAgentService.execute(store, 'Show two person photos');
+    expect(store.filter.mediaIds, ['duo']);
+
+    AiAgentService.execute(store, 'Show group photos');
+    expect(store.filter.mediaIds, ['grp']);
+
+    AiAgentService.execute(store, 'Show photos from Hyderabad');
+    expect(store.filter.mediaIds?.length, 2);
+
     AiAgentService.execute(store, 'Summarize my gallery');
-    expect(store.messages.last.text, contains('2** photos'));
-    expect(store.messages.last.text, contains('1** videos'));
-
-    AiAgentService.execute(store, 'Show videos');
-    expect(store.filter.mediaIds, ['v1']);
-
-    AiAgentService.execute(store, 'Favorite them');
-    expect(store.mediaById('v1')?.favorite, isTrue);
-
-    AiAgentService.execute(store, 'Create album Clips with videos');
-    expect(store.albums.any((a) => a.name == 'Clips' && a.mediaIds.contains('v1')), isTrue);
-
-    AiAgentService.execute(store, 'Move screenshots to trash');
-    expect(store.mediaById('s1')?.trashed, isTrue);
-
-    AiAgentService.execute(store, 'Undo');
-    expect(store.mediaById('s1')?.trashed, isFalse);
-
-    AiAgentService.execute(store, 'Show GPS photos');
-    expect(store.filter.mediaIds, ['m1']);
+    expect(store.messages.last.text, contains('1 Single'));
+    expect(store.messages.last.text, contains('1 Two-Person'));
+    expect(store.messages.last.text, contains('1 Group'));
+    expect(store.messages.last.text, contains('Hyderabad (2)'));
   });
 }

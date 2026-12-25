@@ -154,16 +154,9 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Album name', border: OutlineInputBorder()),
-            ),
+            TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Album name', border: OutlineInputBorder())),
             const SizedBox(height: 10),
-            TextField(
-              controller: descCtrl,
-              decoration: const InputDecoration(labelText: 'Description (optional)', border: OutlineInputBorder()),
-            ),
+            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Description (optional)', border: OutlineInputBorder())),
           ],
         ),
         actions: [
@@ -210,9 +203,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
-        action: store.canUndo
-            ? SnackBarAction(label: 'Undo', onPressed: () => store.undoLast())
-            : null,
+        action: store.canUndo ? SnackBarAction(label: 'Undo', onPressed: () => store.undoLast()) : null,
       ),
     );
   }
@@ -229,6 +220,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
         return 'Albums';
       default:
         if (store.filter.albumId != null) return store.albumById(store.filter.albumId!)?.name ?? 'Album';
+        if (store.filter.city != null) return store.filter.city!;
         if (store.filter.deviceAlbum != null) return store.filter.deviceAlbum!;
         switch (store.section) {
           case LibrarySection.favorites:
@@ -257,34 +249,13 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                   leading: IconButton(icon: const Icon(Icons.close), onPressed: store.clearSelection),
                   title: Text('${store.selectedIds.length} selected'),
                   actions: [
-                    IconButton(
-                      tooltip: 'Favorite',
-                      icon: const Icon(Icons.favorite_border),
-                      onPressed: () {
-                        store.bulkFavorite();
-                        _snack('Added to Favorites');
-                      },
-                    ),
-                    IconButton(
-                      tooltip: 'New Album',
-                      icon: const Icon(Icons.create_new_folder_outlined),
-                      onPressed: () => _showCreateAlbumDialog(store.selectedIds.toList()),
-                    ),
-                    IconButton(
-                      tooltip: 'Archive',
-                      icon: const Icon(Icons.archive_outlined),
-                      onPressed: () {
-                        store.bulkArchive();
-                        _snack('Updated Archive');
-                      },
-                    ),
+                    IconButton(tooltip: 'Favorite', icon: const Icon(Icons.favorite_border), onPressed: () { store.bulkFavorite(); _snack('Added to Favorites'); }),
+                    IconButton(tooltip: 'New Album', icon: const Icon(Icons.create_new_folder_outlined), onPressed: () => _showCreateAlbumDialog(store.selectedIds.toList())),
+                    IconButton(tooltip: 'Archive', icon: const Icon(Icons.archive_outlined), onPressed: () { store.bulkArchive(); _snack('Updated Archive'); }),
                     IconButton(
                       tooltip: store.section == LibrarySection.trash ? 'Restore' : 'Trash',
                       icon: Icon(store.section == LibrarySection.trash ? Icons.restore_from_trash : Icons.delete_outline),
-                      onPressed: () {
-                        store.bulkTrash();
-                        _snack('Updated selection');
-                      },
+                      onPressed: () { store.bulkTrash(); _snack('Updated selection'); },
                     ),
                   ],
                 )
@@ -293,14 +264,11 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                       ? TextField(
                           controller: _searchCtrl,
                           autofocus: true,
-                          decoration: const InputDecoration(
-                            hintText: 'Search photos, videos, folders, tags…',
-                            border: InputBorder.none,
-                          ),
+                          decoration: const InputDecoration(hintText: 'Search photos, videos, people, cities…', border: InputBorder.none),
                           onChanged: store.setSearch,
                           onSubmitted: (val) {
                             final q = val.trim();
-                            if (RegExp(r'\b(show|favorite|create|delete|trash|tag|how many|when|summarize|rescan|undo)\b', caseSensitive: false).hasMatch(q)) {
+                            if (RegExp(r'\b(show|favorite|create|delete|trash|tag|how many|summarize|scan|rescan|undo)\b', caseSensitive: false).hasMatch(q)) {
                               _searchCtrl.clear();
                               store.setSearch('');
                               setState(() => _showSearch = false);
@@ -310,7 +278,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                         )
                       : Row(
                           children: [
-                            if (store.currentTab == 0 && store.section == LibrarySection.all && store.filter.albumId == null && store.filter.deviceAlbum == null) ...[
+                            if (store.currentTab == 0 && store.section == LibrarySection.all && store.filter.albumId == null && store.filter.deviceAlbum == null && store.filter.city == null) ...[
                               Container(
                                 width: 30,
                                 height: 30,
@@ -319,9 +287,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                               ),
                               const SizedBox(width: 9),
                             ],
-                            Flexible(
-                              child: Text(_appBarTitle(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                            ),
+                            Flexible(child: Text(_appBarTitle(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
                           ],
                         ),
                   actions: [
@@ -336,11 +302,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                         }
                       },
                     ),
-                    IconButton(
-                      tooltip: 'Add / Capture',
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      onPressed: _showImportSheet,
-                    ),
+                    IconButton(tooltip: 'Add / Capture', icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: _showImportSheet),
                     if (store.currentTab == 0)
                       PopupMenuButton<GallerySort>(
                         tooltip: 'Sort',
@@ -364,31 +326,14 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
               : IndexedStack(
                   index: store.currentTab,
                   children: [
-                    _LibraryTab(
-                      store: store,
-                      onOpenMedia: _openMedia,
-                      onShowImport: _showImportSheet,
-                      onDeletePermanent: _confirmDeleteTrashFromDevice,
-                    ),
-                    _PeopleTab(
-                      store: store,
-                      onAddPerson: () => _showAddOrRenamePersonDialog(),
-                      onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p),
-                    ),
+                    _LibraryTab(store: store, onOpenMedia: _openMedia, onShowImport: _showImportSheet, onDeletePermanent: _confirmDeleteTrashFromDevice),
+                    _PeopleTab(store: store, onAddPerson: () => _showAddOrRenamePersonDialog(), onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p)),
                     _PlacesTab(store: store),
                     _ExploreTab(store: store),
-                    _AlbumsTab(
-                      store: store,
-                      onCreateAlbum: () => _showCreateAlbumDialog(),
-                      onSnack: _snack,
-                    ),
+                    _AlbumsTab(store: store, onCreateAlbum: () => _showCreateAlbumDialog(), onSnack: _snack),
                   ],
                 ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _openAgent,
-            icon: const Icon(Icons.auto_awesome),
-            label: const Text('Ask Agent'),
-          ),
+          floatingActionButton: FloatingActionButton.extended(onPressed: _openAgent, icon: const Icon(Icons.auto_awesome), label: const Text('Ask Agent')),
           bottomNavigationBar: NavigationBar(
             selectedIndex: store.currentTab,
             onDestinationSelected: store.setTab,
@@ -425,29 +370,19 @@ class _PermissionDeniedView extends StatelessWidget {
             Container(
               width: 72,
               height: 72,
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(22),
-              ),
+              decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(22)),
               child: Icon(Icons.perm_media_outlined, size: 36, color: scheme.primary),
             ),
             const SizedBox(height: 18),
             Text('Access Your Photos & Videos', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700), textAlign: TextAlign.center),
             const SizedBox(height: 8),
             Text(
-              'DGallery uses your phone\'s real internal images and videos — no dummy data. Grant permission to organize them automatically.',
+              'DGallery uses your phone\'s real internal images and videos, auto-detects Single, Two-Person & Group photos offline, and maps GPS locations.',
               textAlign: TextAlign.center,
               style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
             ),
             const SizedBox(height: 22),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: onGrant,
-                icon: const Icon(Icons.lock_open_rounded),
-                label: const Text('Grant Access'),
-              ),
-            ),
+            SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: onGrant, icon: const Icon(Icons.lock_open_rounded), label: const Text('Grant Access'))),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -465,7 +400,7 @@ class _PermissionDeniedView extends StatelessWidget {
 }
 
 // =========================================================================
-// TAB 0: LIBRARY (REAL IMAGES + VIDEOS)
+// TAB 0: LIBRARY
 // =========================================================================
 class _LibraryTab extends StatelessWidget {
   final GalleryStore store;
@@ -473,25 +408,35 @@ class _LibraryTab extends StatelessWidget {
   final VoidCallback onShowImport;
   final Future<void> Function(List<GalleryMedia> trashed) onDeletePermanent;
 
-  const _LibraryTab({
-    required this.store,
-    required this.onOpenMedia,
-    required this.onShowImport,
-    required this.onDeletePermanent,
-  });
+  const _LibraryTab({required this.store, required this.onOpenMedia, required this.onShowImport, required this.onDeletePermanent});
+
+  static String _groupLabel(PeopleGroupFilter g) {
+    switch (g) {
+      case PeopleGroupFilter.allWithPeople:
+        return 'With People';
+      case PeopleGroupFilter.single:
+        return 'Single Photos (1)';
+      case PeopleGroupFilter.twoPeople:
+        return 'Two-Person (2)';
+      case PeopleGroupFilter.group:
+        return 'Group Photos (3+)';
+      case PeopleGroupFilter.smiling:
+        return 'Smiling';
+      case PeopleGroupFilter.noPeople:
+        return 'No People';
+    }
+  }
 
   List<String> _buildChipLabels() {
     final f = store.filter;
     final list = <String>[];
+    if (f.peopleGroup != null) list.add(_groupLabel(f.peopleGroup!));
     if (f.personId != null) list.add('Person: ${store.personById(f.personId!)?.name ?? 'Person'}');
-    if (f.personIds != null && f.personIds!.isNotEmpty) {
-      list.add('Together: ${f.personIds!.map((id) => store.personById(id)?.name ?? id).join(' & ')}');
-    }
+    if (f.city != null) list.add('Place: ${f.city}');
     if (f.deviceAlbum != null) list.add('Folder: ${f.deviceAlbum}');
     if (f.timeOfDay != null) list.add('Time: ${f.timeOfDay}');
     if (f.season != null) list.add('Season: ${f.season}');
     if (f.year != null) list.add('Year: ${f.year}');
-    if (f.monthLabel != null) list.add(f.monthLabel!);
     if (f.category != null) list.add(f.category!);
     if (f.orientation != null) list.add(f.orientation!);
     if (f.tag != null) list.add('#${f.tag}');
@@ -527,28 +472,28 @@ class _LibraryTab extends StatelessWidget {
 
     return Column(
       children: [
-        // Partial permission notice banner (Android 14+ / iOS Limited)
-        if (store.permissionState == PermissionState.limited)
+        // Live background AI scan banner
+        if (store.isAnalyzingFaces || store.isResolvingLocations)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            color: scheme.primaryContainer.withValues(alpha: 0.45),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            color: scheme.primaryContainer.withValues(alpha: 0.4),
             child: Row(
               children: [
-                Icon(Icons.info_outline, size: 16, color: scheme.onPrimaryContainer),
-                const SizedBox(width: 8),
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Text('Limited access granted. Tap Manage to allow all photos & videos.', style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer)),
-                ),
-                TextButton(
-                  onPressed: () => store.openAppSettings(),
-                  child: const Text('Manage', style: TextStyle(fontSize: 12)),
+                  child: Text(
+                    store.isResolvingLocations
+                        ? 'Resolving photo GPS locations… ${store.locDone}/${store.locTotal}'
+                        : 'Categorizing faces (Solo / Duo / Group)… ${store.faceDone}/${store.faceTotal}',
+                    style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer),
+                  ),
                 ),
               ],
             ),
           ),
 
-        // Quick All / Photos / Videos filter strip
         if (store.section == LibrarySection.all)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -556,29 +501,16 @@ class _LibraryTab extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  ChoiceChip(
-                    label: Text('All ($totalActive)'),
-                    selected: store.mediaTypeFilter == MediaTypeFilter.all,
-                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.all),
-                  ),
+                  ChoiceChip(label: Text('All ($totalActive)'), selected: store.mediaTypeFilter == MediaTypeFilter.all, onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.all)),
                   const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text('Photos ($totalPhotos)'),
-                    selected: store.mediaTypeFilter == MediaTypeFilter.photos,
-                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.photos),
-                  ),
+                  ChoiceChip(label: Text('Photos ($totalPhotos)'), selected: store.mediaTypeFilter == MediaTypeFilter.photos, onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.photos)),
                   const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text('Videos ($totalVideos)'),
-                    selected: store.mediaTypeFilter == MediaTypeFilter.videos,
-                    onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.videos),
-                  ),
+                  ChoiceChip(label: Text('Videos ($totalVideos)'), selected: store.mediaTypeFilter == MediaTypeFilter.videos, onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.videos)),
                 ],
               ),
             ),
           ),
 
-        // Active filter chips + Trash actions
         if (chips.isNotEmpty || store.section != LibrarySection.all || store.filter.albumId != null)
           Container(
             width: double.infinity,
@@ -590,23 +522,11 @@ class _LibraryTab extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (store.section == LibrarySection.trash && list.isNotEmpty) ...[
-                  FilledButton.tonalIcon(
-                    onPressed: store.restoreAllTrash,
-                    icon: const Icon(Icons.restore_from_trash, size: 16),
-                    label: const Text('Restore All', style: TextStyle(fontSize: 12)),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => onDeletePermanent(list),
-                    icon: Icon(Icons.delete_forever, size: 16, color: scheme.error),
-                    label: Text('Delete from Device', style: TextStyle(fontSize: 12, color: scheme.error)),
-                  ),
+                  FilledButton.tonalIcon(onPressed: store.restoreAllTrash, icon: const Icon(Icons.restore_from_trash, size: 16), label: const Text('Restore All', style: TextStyle(fontSize: 12))),
+                  FilledButton.tonalIcon(onPressed: () => onDeletePermanent(list), icon: Icon(Icons.delete_forever, size: 16, color: scheme.error), label: Text('Delete from Device', style: TextStyle(fontSize: 12, color: scheme.error))),
                 ],
                 for (final label in chips)
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(label, style: const TextStyle(fontSize: 12)),
-                    backgroundColor: scheme.primaryContainer.withValues(alpha: 0.65),
-                  ),
+                  Chip(visualDensity: VisualDensity.compact, label: Text(label, style: const TextStyle(fontSize: 12)), backgroundColor: scheme.primaryContainer.withValues(alpha: 0.65)),
                 TextButton(onPressed: store.clearFilters, child: const Text('Clear all', style: TextStyle(fontSize: 12))),
               ],
             ),
@@ -621,7 +541,7 @@ class _LibraryTab extends StatelessWidget {
                       const SizedBox(height: 110),
                       Icon(Icons.photo_library_outlined, size: 52, color: scheme.onSurfaceVariant),
                       const SizedBox(height: 12),
-                      Center(child: Text(store.items.isEmpty ? 'No photos or videos found on device' : 'No items match your filter', style: Theme.of(context).textTheme.titleMedium)),
+                      Center(child: Text(store.items.isEmpty ? 'No photos or videos found' : 'No items match your filter', style: Theme.of(context).textTheme.titleMedium)),
                       const SizedBox(height: 14),
                       Center(
                         child: Wrap(
@@ -642,10 +562,7 @@ class _LibraryTab extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '${list.length} ${list.length == 1 ? 'item' : 'items'}${store.isScanning ? ' · Updating…' : ''}',
-                            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
+                          Text('${list.length} ${list.length == 1 ? 'item' : 'items'}', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             tooltip: store.compactGrid ? 'Standard grid' : 'Compact grid',
@@ -695,13 +612,7 @@ class _MediaGrid extends StatelessWidget {
   final List<String> poolIds;
   final void Function(String id, [List<String>? pool]) onOpenMedia;
 
-  const _MediaGrid({
-    required this.store,
-    required this.items,
-    required this.crossAxisCount,
-    required this.poolIds,
-    required this.onOpenMedia,
-  });
+  const _MediaGrid({required this.store, required this.items, required this.crossAxisCount, required this.poolIds, required this.onOpenMedia});
 
   @override
   Widget build(BuildContext context) {
@@ -710,12 +621,7 @@ class _MediaGrid extends StatelessWidget {
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: items.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: crossAxisCount,
-        crossAxisSpacing: 6,
-        mainAxisSpacing: 6,
-        childAspectRatio: 1.0,
-      ),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 6, mainAxisSpacing: 6, childAspectRatio: 1.0),
       itemBuilder: (_, i) {
         final m = items[i];
         final selected = store.selectedIds.contains(m.id);
@@ -730,52 +636,27 @@ class _MediaGrid extends StatelessWidget {
               children: [
                 DGalleryMediaImage(media: m, thumbSize: crossAxisCount == 3 ? 280 : 380),
                 if (selected)
-                  Container(
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.28),
-                      border: Border.all(color: scheme.primary, width: 3),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
+                  Container(decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.28), border: Border.all(color: scheme.primary, width: 3), borderRadius: BorderRadius.circular(12))),
                 if (m.isVideo)
                   Positioned(
                     right: 6,
                     bottom: 6,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(99)),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 13),
-                          if (m.formattedDuration.isNotEmpty)
-                            Text(
-                              m.formattedDuration,
-                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
-                            ),
+                          if (m.formattedDuration.isNotEmpty) Text(m.formattedDuration, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
                         ],
                       ),
                     ),
                   ),
                 if (m.favorite)
-                  const Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Icon(Icons.favorite, color: Color(0xFFFF5C7A), size: 17),
-                  ),
+                  const Positioned(top: 6, right: 6, child: Icon(Icons.favorite, color: Color(0xFFFF5C7A), size: 17)),
                 if (selected)
-                  Positioned(
-                    top: 6,
-                    left: 6,
-                    child: CircleAvatar(
-                      radius: 11,
-                      backgroundColor: scheme.primary,
-                      child: Icon(Icons.check, color: scheme.onPrimary, size: 14),
-                    ),
-                  ),
+                  Positioned(top: 6, left: 6, child: CircleAvatar(radius: 11, backgroundColor: scheme.primary, child: Icon(Icons.check, color: scheme.onPrimary, size: 14))),
               ],
             ),
           ),
@@ -786,7 +667,7 @@ class _MediaGrid extends StatelessWidget {
 }
 
 // =========================================================================
-// TAB 1: PEOPLE (REAL USER-LABELED PEOPLE — NO DUMMY FACES)
+// TAB 1: PEOPLE (AUTO ML KIT SINGLE / TWO-PERSON / GROUP / SMILING + NAMED)
 // =========================================================================
 class _PeopleTab extends StatelessWidget {
   final GalleryStore store;
@@ -797,110 +678,190 @@ class _PeopleTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final active = store.activeItems;
     final scheme = Theme.of(context).colorScheme;
+    final active = store.activeItems;
+    final scannedImages = active.where((m) => !m.isVideo && m.faceCount != null).length;
+    final totalImages = active.where((m) => !m.isVideo).length;
 
-    if (store.people.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.people_outline, size: 52, color: scheme.onSurfaceVariant),
-              const SizedBox(height: 12),
-              Text('No people labeled yet', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(
-                'Add names here or open any photo/video → Details → People Tagged to group real family and friends.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined), label: const Text('Add Person')),
-            ],
-          ),
-        ),
-      );
-    }
+    final groups = [
+      (PeopleGroupFilter.single, 'Single Photos', '1 person', Icons.person_outline),
+      (PeopleGroupFilter.twoPeople, 'Two-Person', '2 people together', Icons.people_outline),
+      (PeopleGroupFilter.group, 'Group Photos', '3 or more people', Icons.groups_outlined),
+      (PeopleGroupFilter.allWithPeople, 'All With People', 'Any detected face', Icons.face_outlined),
+      (PeopleGroupFilter.smiling, 'Smiling', 'Happy expressions', Icons.sentiment_satisfied_alt),
+      (PeopleGroupFilter.noPeople, 'No People', 'Scenery, docs, objects', Icons.landscape_outlined),
+    ];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Labeled People (${store.people.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            TextButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined, size: 18), label: const Text('Add')),
-          ],
+        // Auto-detection status & trigger card
+        Card(
+          elevation: 0,
+          color: scheme.surfaceContainerLow,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6))),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome, color: scheme.primary, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        store.isAnalyzingFaces
+                            ? 'Detecting faces… ${store.faceDone} / ${store.faceTotal}'
+                            : 'Auto Face Detection ($scannedImages / $totalImages scanned)',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: store.isAnalyzingFaces ? null : () => store.analyzeAllFaces(force: true),
+                      child: const Text('Scan', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'On-device ML Kit automatically separates Single, Two-Person, Group, and Smiling photos offline.',
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
+                if (store.isAnalyzingFaces && store.faceTotal > 0) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(value: store.faceDone / store.faceTotal, minHeight: 5),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
+
+        Text('Auto-Categorized People Groups', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: store.people.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 0.92,
-          ),
+          itemCount: groups.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 1.08),
           itemBuilder: (_, i) {
-            final person = store.people[i];
-            final matches = active.where((m) => m.personIds.contains(person.id)).toList();
+            final (filterType, title, subtitle, icon) = groups[i];
+            final matches = store.itemsForPeopleGroup(filterType);
             final cover = matches.isNotEmpty ? matches.first : null;
-            return Card(
-              elevation: 0,
-              color: scheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () => store.applyFilter(ActiveFilter(personId: person.id)),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      ClipOval(
-                        child: SizedBox(
-                          width: 70,
-                          height: 70,
-                          child: cover != null
-                              ? DGalleryMediaImage(media: cover, thumbSize: 220)
-                              : Container(
-                                  color: scheme.surfaceContainerHighest,
-                                  alignment: Alignment.center,
-                                  child: Text(person.name[0].toUpperCase(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-                                ),
-                        ),
+            return GestureDetector(
+              onTap: () => store.applyFilter(ActiveFilter(peopleGroup: filterType)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (cover != null)
+                      DGalleryMediaImage(media: cover, thumbSize: 300)
+                    else
+                      Container(
+                        color: scheme.surfaceContainerHighest,
+                        alignment: const Alignment(0, -0.3),
+                        child: Icon(icon, size: 36, color: scheme.onSurfaceVariant.withValues(alpha: 0.7)),
                       ),
-                      const SizedBox(height: 10),
-                      Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      Text('${matches.length} items', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Color(0xDA000000), Colors.transparent]),
+                      ),
+                    ),
+                    Positioned(
+                      left: 10,
+                      right: 10,
+                      bottom: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => onRenamePerson(person)),
-                          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 17), onPressed: () => store.deletePerson(person.id)),
+                          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                          Text('$subtitle · ${matches.length}', style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             );
           },
         ),
+        const SizedBox(height: 22),
+
+        // Labeled People
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Named People (${store.people.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            TextButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined, size: 18), label: const Text('Add')),
+          ],
+        ),
+        if (store.people.isEmpty)
+          Text(
+            'Tap "Add" or open any photo → Details → People Tagged to group specific people by name.',
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: store.people.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 0.96),
+            itemBuilder: (_, i) {
+              final person = store.people[i];
+              final matches = active.where((m) => m.personIds.contains(person.id)).toList();
+              final cover = matches.isNotEmpty ? matches.first : null;
+              return Card(
+                elevation: 0,
+                color: scheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6))),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => store.applyFilter(ActiveFilter(personId: person.id)),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        ClipOval(
+                          child: SizedBox(
+                            width: 64,
+                            height: 64,
+                            child: cover != null
+                                ? DGalleryMediaImage(media: cover, thumbSize: 200)
+                                : Container(color: scheme.surfaceContainerHighest, alignment: Alignment.center, child: Text(person.name[0].toUpperCase(), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${matches.length} items', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 16), onPressed: () => onRenamePerson(person)),
+                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 16), onPressed: () => store.deletePerson(person.id)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
 }
 
 // =========================================================================
-// TAB 2: PLACES & GPS MAP
+// TAB 2: PLACES & GPS MAP (FIXED ANDROID latlngAsync + EXIF + CITY NAMES)
 // =========================================================================
 class _PlacesTab extends StatelessWidget {
   final GalleryStore store;
@@ -908,76 +869,119 @@ class _PlacesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gpsItems = store.activeItems.where((m) => m.place.hasLocation).toList();
+    final cities = store.citySummaries;
+    final gpsCount = store.activeItems.where((m) => m.place.hasLocation).length;
     final scheme = Theme.of(context).colorScheme;
 
-    // Group nearby GPS items into rounded clusters
-    final pinsMap = <String, List<GalleryMedia>>{};
-    for (final m in gpsItems) {
-      final k = '${m.place.lat!.toStringAsFixed(1)},${m.place.lng!.toStringAsFixed(1)}';
-      pinsMap.putIfAbsent(k, () => []).add(m);
-    }
-
-    final pins = pinsMap.entries
-        .map((e) => MapPinData(
-              city: e.value.first.deviceAlbum,
-              country: '${e.value.length}',
-              mapX: e.value.first.place.mapX,
-              mapY: e.value.first.place.mapY,
-              count: e.value.length.clamp(1, 5),
-            ))
+    final pins = cities
+        .map((c) => MapPinData(city: c.city, country: c.country ?? '', mapX: c.mapX, mapY: c.mapY, count: c.count.clamp(1, 5)))
         .toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        if (gpsItems.isNotEmpty) ...[
+        // Location scan status card
+        Card(
+          elevation: 0,
+          color: scheme.surfaceContainerLow,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6))),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.location_on_outlined, color: scheme.primary, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        store.isResolvingLocations
+                            ? 'Scanning GPS locations… ${store.locDone} / ${store.locTotal}'
+                            : '$gpsCount location-tagged items across ${cities.length} places',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: store.isResolvingLocations ? null : () => store.resolveAllLocations(force: true),
+                      child: const Text('Scan', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                if (store.isResolvingLocations && store.locTotal > 0) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: store.locDone / store.locTotal, minHeight: 5)),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        if (cities.isNotEmpty) ...[
           WorldMapCard(
             pins: pins,
-            onCityTap: (_) => store.applyFilter(const ActiveFilter(gpsOnly: true)),
+            onCityTap: (city) => store.applyFilter(ActiveFilter(city: city)),
           ),
-          const SizedBox(height: 12),
-          FilledButton.tonalIcon(
-            onPressed: () => store.applyFilter(const ActiveFilter(gpsOnly: true)),
-            icon: const Icon(Icons.location_on_outlined),
-            label: Text('View all ${gpsItems.length} GPS-tagged items'),
+          const SizedBox(height: 16),
+          Text('Cities & Places', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: cities.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 1.1),
+            itemBuilder: (_, i) {
+              final c = cities[i];
+              return GestureDetector(
+                onTap: () => store.applyFilter(ActiveFilter(city: c.city)),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DGalleryMediaImage(media: c.cover, thumbSize: 300),
+                      Container(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Color(0xD8000000), Colors.transparent]),
+                        ),
+                      ),
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 10,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.city, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                            Text('${c.country != null ? '${c.country} · ' : ''}${c.count} items', style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ] else
-          Card(
-            elevation: 0,
-            color: scheme.surfaceContainerLow,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Icon(Icons.location_off_outlined, size: 36, color: scheme.onSurfaceVariant),
-                  const SizedBox(height: 8),
-                  Text('No GPS-tagged photos yet', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Turn on location saving in your phone camera, or browse by device folder below.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Tap "Scan" to read GPS coordinates from MediaStore & EXIF headers. If your camera location tag is turned off, you can also set locations manually on any photo in Details.',
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, height: 1.4),
             ),
           ),
         const SizedBox(height: 20),
+
         Text('Device Folders (${store.deviceAlbums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         ...store.deviceAlbums.map((alb) => ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               leading: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: alb.cover != null
-                      ? DGalleryMediaImage(media: alb.cover!, thumbSize: 180)
-                      : Container(color: scheme.surfaceContainerHighest),
-                ),
+                child: SizedBox(width: 52, height: 52, child: alb.cover != null ? DGalleryMediaImage(media: alb.cover!, thumbSize: 180) : Container(color: scheme.surfaceContainerHighest)),
               ),
               title: Text(alb.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text('${alb.count} items'),
@@ -990,7 +994,7 @@ class _PlacesTab extends StatelessWidget {
 }
 
 // =========================================================================
-// TAB 3: EXPLORE (REAL TIME, CATEGORIES, FOLDERS, TAGS)
+// TAB 3: EXPLORE
 // =========================================================================
 class _ExploreTab extends StatelessWidget {
   final GalleryStore store;
@@ -1021,42 +1025,48 @@ class _ExploreTab extends StatelessWidget {
     final years = _count(active, (m) => [m.date.year.toString()]);
     final orientations = _count(active, (m) => [m.orientation]);
     final tags = _count(active, (m) => m.tags);
+    final cities = store.citySummaries;
+
+    final solo = store.itemsForPeopleGroup(PeopleGroupFilter.single).length;
+    final duo = store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).length;
+    final grp = store.itemsForPeopleGroup(PeopleGroupFilter.group).length;
+    final smile = store.itemsForPeopleGroup(PeopleGroupFilter.smiling).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
-        _ChipSection(
-          title: 'Categories',
-          counts: categories,
-          onTap: (k) => store.applyFilter(ActiveFilter(category: k)),
-        ),
-        _ChipSection(
-          title: 'Time of Day',
-          counts: times,
-          onTap: (k) => store.applyFilter(ActiveFilter(timeOfDay: k)),
-        ),
-        _ChipSection(
-          title: 'Seasons',
-          counts: seasons,
-          onTap: (k) => store.applyFilter(ActiveFilter(season: k)),
-        ),
-        _ChipSection(
-          title: 'Years',
-          counts: years,
-          onTap: (k) => store.applyFilter(ActiveFilter(year: k)),
-        ),
-        _ChipSection(
-          title: 'Orientation',
-          counts: orientations,
-          onTap: (k) => store.applyFilter(ActiveFilter(orientation: k)),
-        ),
-        if (tags.isNotEmpty)
-          _ChipSection(
-            title: 'Your Custom Tags',
-            counts: tags,
-            prefix: '#',
-            onTap: (k) => store.applyFilter(ActiveFilter(tag: k)),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('People Groups', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ActionChip(label: Text('Single · $solo'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.single))),
+                  ActionChip(label: Text('Two-Person · $duo'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.twoPeople))),
+                  ActionChip(label: Text('Group (3+) · $grp'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.group))),
+                  ActionChip(label: Text('Smiling · $smile'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.smiling))),
+                ],
+              ),
+            ],
           ),
+        ),
+        if (cities.isNotEmpty)
+          _ChipSection(
+            title: 'Places',
+            counts: {for (final c in cities) c.city: c.count},
+            onTap: (k) => store.applyFilter(ActiveFilter(city: k)),
+          ),
+        _ChipSection(title: 'Categories', counts: categories, onTap: (k) => store.applyFilter(ActiveFilter(category: k))),
+        _ChipSection(title: 'Time of Day', counts: times, onTap: (k) => store.applyFilter(ActiveFilter(timeOfDay: k))),
+        _ChipSection(title: 'Seasons', counts: seasons, onTap: (k) => store.applyFilter(ActiveFilter(season: k))),
+        _ChipSection(title: 'Years', counts: years, onTap: (k) => store.applyFilter(ActiveFilter(year: k))),
+        _ChipSection(title: 'Orientation', counts: orientations, onTap: (k) => store.applyFilter(ActiveFilter(orientation: k))),
+        if (tags.isNotEmpty) _ChipSection(title: 'Your Custom Tags', counts: tags, prefix: '#', onTap: (k) => store.applyFilter(ActiveFilter(tag: k))),
       ],
     );
   }
@@ -1083,12 +1093,7 @@ class _ChipSection extends StatelessWidget {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: counts.entries
-                .map((e) => ActionChip(
-                      label: Text('$prefix${e.key} · ${e.value}'),
-                      onPressed: () => onTap(e.key),
-                    ))
-                .toList(),
+            children: counts.entries.map((e) => ActionChip(label: Text('$prefix${e.key} · ${e.value}'), onPressed: () => onTap(e.key))).toList(),
           ),
         ],
       ),
@@ -1097,7 +1102,7 @@ class _ChipSection extends StatelessWidget {
 }
 
 // =========================================================================
-// TAB 4: ALBUMS & DEVICE FOLDERS
+// TAB 4: ALBUMS & FOLDERS
 // =========================================================================
 class _AlbumsTab extends StatelessWidget {
   final GalleryStore store;
@@ -1126,8 +1131,6 @@ class _AlbumsTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 20),
-
-        // Custom Albums
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1138,7 +1141,7 @@ class _AlbumsTab extends StatelessWidget {
         if (store.albums.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('No custom albums yet. Tap + New or ask DGallery Agent to create one.', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+            child: Text('No custom albums yet. Tap + New or ask DGallery Agent.', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
           )
         else
           GridView.builder(
@@ -1195,8 +1198,6 @@ class _AlbumsTab extends StatelessWidget {
             },
           ),
         const SizedBox(height: 22),
-
-        // Device Folders
         Text('On-Device Folders (${store.deviceAlbums.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         GridView.builder(
@@ -1241,7 +1242,7 @@ class _AlbumsTab extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: () {
             store.scanDeviceMedia(requestPermission: true);
-            onSnack('Rescanning device images & videos…');
+            onSnack('Rescanning photos, videos, faces & locations…');
           },
           icon: const Icon(Icons.refresh),
           label: const Text('Rescan Device Storage'),

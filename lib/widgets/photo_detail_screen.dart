@@ -26,6 +26,7 @@ class PhotoDetailScreen extends StatefulWidget {
 class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
   late PageController _pageCtrl;
   late int _index;
+  bool _showFaceBoxes = false;
 
   @override
   void initState() {
@@ -42,6 +43,44 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
 
   GalleryMedia? get _current => widget.store.mediaById(widget.mediaIds[_index]);
 
+  void _showSetLocationDialog(GalleryMedia media) {
+    final cityCtrl = TextEditingController(text: media.place.city ?? '');
+    final countryCtrl = TextEditingController(text: media.place.country ?? '');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Set Location'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: cityCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'City / Place', hintText: 'e.g. Hyderabad', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: countryCtrl,
+              decoration: const InputDecoration(labelText: 'Country (optional)', hintText: 'e.g. India', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (cityCtrl.text.trim().isNotEmpty) {
+                widget.store.setManualLocation(media.id, cityCtrl.text, countryCtrl.text);
+                Navigator.pop(ctx);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openInspectorSheet(GalleryMedia media) {
     final tagCtrl = TextEditingController();
     final titleCtrl = TextEditingController(text: media.title);
@@ -52,9 +91,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) {
         return AnimatedBuilder(
           animation: widget.store,
@@ -62,7 +99,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
             final m = widget.store.mediaById(media.id) ?? media;
             final scheme = Theme.of(context).colorScheme;
             return DraggableScrollableSheet(
-              initialChildSize: 0.72,
+              initialChildSize: 0.74,
               minChildSize: 0.45,
               maxChildSize: 0.94,
               expand: false,
@@ -89,24 +126,60 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     '${m.isVideo ? 'Video (${m.formattedDuration})' : 'Photo'} · ${GalleryStore.formatShortDate(m.date)} · ${m.timeOfDay} · ${m.season}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
 
-                  // Folder / Location
-                  Text('Folder & Location', style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(height: 6),
+                  // Auto-detected face classification
+                  if (!m.isVideo) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        Chip(
+                          avatar: const Icon(Icons.face_outlined, size: 16),
+                          label: Text(m.peopleGroupLabel),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        if (m.hasSmilingFace)
+                          const Chip(
+                            avatar: Icon(Icons.sentiment_satisfied_alt, size: 16),
+                            label: Text('Smiling'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Location & Folder
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Location & Folder', style: Theme.of(context).textTheme.labelLarge),
+                      TextButton(
+                        onPressed: () => _showSetLocationDialog(m),
+                        child: Text(m.place.hasLocation ? 'Edit' : 'Set Location', style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(m.place.hasLocation ? Icons.location_on_outlined : Icons.folder_outlined),
-                    title: Text(m.deviceAlbum),
+                    title: Text(m.place.hasLocation ? m.place.displayPlace : m.deviceAlbum),
                     subtitle: Text(
-                      m.place.hasLocation
-                          ? 'GPS: ${m.place.lat!.toStringAsFixed(5)}, ${m.place.lng!.toStringAsFixed(5)}'
-                          : 'No GPS coordinates stored in file',
+                      m.place.hasLocation && m.place.lat != null && m.place.lng != null
+                          ? 'GPS: ${m.place.lat!.toStringAsFixed(5)}, ${m.place.lng!.toStringAsFixed(5)} · Folder: ${m.deviceAlbum}'
+                          : m.place.hasLocation
+                              ? 'Manually set · Folder: ${m.deviceAlbum}'
+                              : 'No GPS EXIF in file · Tap Set Location to add',
                     ),
                     onTap: () {
                       Navigator.pop(ctx);
                       Navigator.pop(context);
-                      widget.store.applyFilter(ActiveFilter(deviceAlbum: m.deviceAlbum));
+                      if (m.place.city != null) {
+                        widget.store.applyFilter(ActiveFilter(city: m.place.city));
+                      } else {
+                        widget.store.applyFilter(ActiveFilter(deviceAlbum: m.deviceAlbum));
+                      }
                     },
                   ),
                   const SizedBox(height: 12),
@@ -215,7 +288,6 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                         )),
                   const SizedBox(height: 14),
 
-                  // File Info
                   Text('File Details', style: Theme.of(context).textTheme.labelLarge),
                   const SizedBox(height: 6),
                   _InfoRow('Type', m.mimeType ?? (m.isVideo ? 'Video' : 'Image')),
@@ -249,11 +321,14 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
           appBar: AppBar(
             backgroundColor: Colors.black.withValues(alpha: 0.72),
             foregroundColor: Colors.white,
-            title: Text(
-              '${_index + 1} / ${widget.mediaIds.length}',
-              style: const TextStyle(fontSize: 15),
-            ),
+            title: Text('${_index + 1} / ${widget.mediaIds.length}', style: const TextStyle(fontSize: 15)),
             actions: [
+              if (!media.isVideo && (media.detectedFaces.isNotEmpty))
+                TextButton.icon(
+                  onPressed: () => setState(() => _showFaceBoxes = !_showFaceBoxes),
+                  icon: Icon(_showFaceBoxes ? Icons.face_retouching_off : Icons.face, color: Colors.white, size: 18),
+                  label: Text(_showFaceBoxes ? 'Hide' : 'Faces (${media.detectedFaces.length})', style: const TextStyle(color: Colors.white)),
+                ),
               IconButton(
                 tooltip: 'Details',
                 onPressed: () => _openInspectorSheet(media),
@@ -268,17 +343,42 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
             itemBuilder: (_, i) {
               final m = widget.store.mediaById(widget.mediaIds[i]);
               if (m == null) return const SizedBox.shrink();
-              if (m.isVideo) {
-                return _DeviceVideoPlayerView(media: m);
-              }
+              if (m.isVideo) return _DeviceVideoPlayerView(media: m);
+
               return Center(
                 child: InteractiveViewer(
                   minScale: 1,
                   maxScale: 4,
-                  child: DGalleryMediaImage(
-                    media: m,
-                    isOriginal: true,
-                    fit: BoxFit.contain,
+                  child: AspectRatio(
+                    aspectRatio: m.aspectRatio.clamp(0.45, 2.2),
+                    child: LayoutBuilder(
+                      builder: (context, box) => Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          DGalleryMediaImage(media: m, isOriginal: true, fit: BoxFit.contain),
+                          if (_showFaceBoxes)
+                            for (var fi = 0; fi < m.detectedFaces.length; fi++)
+                              Positioned(
+                                left: m.detectedFaces[fi].x * box.maxWidth,
+                                top: m.detectedFaces[fi].y * box.maxHeight,
+                                width: m.detectedFaces[fi].w * box.maxWidth,
+                                height: m.detectedFaces[fi].h * box.maxHeight,
+                                child: GestureDetector(
+                                  onTap: () => _openInspectorSheet(m),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: m.detectedFaces[fi].smiling ? Colors.greenAccent : Colors.amberAccent,
+                                        width: 2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               );
@@ -303,7 +403,9 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     label: 'Ask Agent',
                     onTap: () {
                       Navigator.pop(context);
-                      widget.onAskAgent('Show items from ${media.deviceAlbum}');
+                      widget.onAskAgent(media.place.city != null
+                          ? 'Show photos from ${media.place.city}'
+                          : 'Show items from ${media.deviceAlbum}');
                     },
                   ),
                   _BarBtn(
@@ -362,9 +464,7 @@ class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
 
   Future<void> _initVideo() async {
     try {
-      final file = widget.media.assetEntity != null
-          ? await widget.media.assetEntity!.file
-          : null;
+      final file = widget.media.assetEntity != null ? await widget.media.assetEntity!.file : null;
       if (file == null) {
         if (mounted) setState(() { _error = true; _loading = false; });
         return;
@@ -375,12 +475,7 @@ class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
         if (mounted) setState(() {});
       });
       await ctrl.play();
-      if (mounted) {
-        setState(() {
-          _controller = ctrl;
-          _loading = false;
-        });
-      }
+      if (mounted) setState(() { _controller = ctrl; _loading = false; });
     } catch (_) {
       if (mounted) setState(() { _error = true; _loading = false; });
     }
@@ -410,9 +505,7 @@ class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
       );
     }
     if (_error || _controller == null) {
-      return const Center(
-        child: Text('Unable to play this video format on device.', style: TextStyle(color: Colors.white70)),
-      );
+      return const Center(child: Text('Unable to play this video format on device.', style: TextStyle(color: Colors.white70)));
     }
     final c = _controller!;
     return GestureDetector(
@@ -420,17 +513,12 @@ class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Center(
-            child: AspectRatio(
-              aspectRatio: c.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9,
-              child: VideoPlayer(c),
-            ),
-          ),
+          Center(child: AspectRatio(aspectRatio: c.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9, child: VideoPlayer(c))),
           if (!c.value.isPlaying)
             Container(
               width: 64,
               height: 64,
-              decoration: BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+              decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
               child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 40),
             ),
           Positioned(
@@ -439,10 +527,7 @@ class _DeviceVideoPlayerViewState extends State<_DeviceVideoPlayerView> {
             bottom: 14,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(12),
-              ),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(12)),
               child: Row(
                 children: [
                   Text(_fmt(c.value.position), style: const TextStyle(color: Colors.white, fontSize: 12)),
@@ -519,9 +604,7 @@ class _InfoRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(k, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12.5)),
-          Flexible(
-            child: Text(v, textAlign: TextAlign.right, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
-          ),
+          Flexible(child: Text(v, textAlign: TextAlign.right, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
         ],
       ),
     );

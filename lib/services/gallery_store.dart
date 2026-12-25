@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart' hide PermissionState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/gallery_models.dart';
+import 'media_intelligence_service.dart';
 
 class _OverlaySnapshot {
   final String label;
@@ -20,13 +21,45 @@ class DeviceAlbumSummary {
   const DeviceAlbumSummary({required this.name, required this.count, this.cover});
 }
 
+class CitySummary {
+  final String city;
+  final String? country;
+  final int count;
+  final double mapX;
+  final double mapY;
+  final GalleryMedia cover;
+
+  const CitySummary({
+    required this.city,
+    this.country,
+    required this.count,
+    required this.mapX,
+    required this.mapY,
+    required this.cover,
+  });
+}
+
 class GalleryStore extends ChangeNotifier {
-  static const _storageKey = 'dgallery_device_overlays_v1';
+  static const _storageKey = 'dgallery_device_overlays_v2';
   static const _maxAssetsPerAlbum = 250;
+  static const _maxAutoAnalyzeBatch = 160;
 
   PermissionState permissionState = PermissionState.loading;
   bool isScanning = false;
   String? scanError;
+
+  // Live background intelligence progress
+  bool isAnalyzingFaces = false;
+  int faceDone = 0;
+  int faceTotal = 0;
+
+  bool isResolvingLocations = false;
+  int locDone = 0;
+  int locTotal = 0;
+
+  bool _analysisCancelRequested = false;
+
+  final MediaIntelligenceService _intelligence = MediaIntelligenceService();
 
   List<GalleryMedia> items = [];
   List<PersonCluster> people = [];
@@ -68,7 +101,6 @@ class GalleryStore extends ChangeNotifier {
     return '${s}s';
   }
 
-  /// Loads persisted user edits & scans internal device images/videos.
   Future<void> init({bool autoScan = true}) async {
     await _loadOverlays();
     if (messages.isEmpty) seedWelcomeMessage();
@@ -78,6 +110,13 @@ class GalleryStore extends ChangeNotifier {
       permissionState = PermissionState.granted;
     }
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _analysisCancelRequested = true;
+    _intelligence.dispose();
+    super.dispose();
   }
 
   Future<void> _loadOverlays() async {
@@ -99,6 +138,7 @@ class GalleryStore extends ChangeNotifier {
       'people': people.map((p) => p.toJson()).toList(),
       'albums': albums.map((a) => a.toJson()).toList(),
       'overlays': cleaned,
+      'geocodeCache': _intelligence.exportGeocodeCache(),
     });
   }
 
@@ -115,6 +155,8 @@ class GalleryStore extends ChangeNotifier {
     ov.forEach((k, v) {
       _overlays[k] = MediaOverlay.fromJson(v as Map<String, dynamic>);
     });
+    final gc = map['geocodeCache'] as Map<String, dynamic>?;
+    if (gc != null) _intelligence.loadGeocodeCache(gc);
     _applyOverlaysToLoadedItems();
   }
 
@@ -132,12 +174,23 @@ class GalleryStore extends ChangeNotifier {
         m.personIds
           ..clear()
           ..addAll(ov.personIds);
-      } else {
-        m.favorite = false;
-        m.archived = false;
-        m.trashed = false;
-        m.tags.clear();
-        m.personIds.clear();
+        if (ov.faceScanned) {
+          m.faceCount = ov.faceCount;
+          m.hasSmilingFace = ov.hasSmilingFace;
+          m.detectedFaces = List<DetectedFaceBox>.from(ov.detectedFaces);
+        }
+        if (ov.lat != null && ov.lng != null) {
+          m.place.hasLocation = true;
+          m.place.lat = ov.lat;
+          m.place.lng = ov.lng;
+        }
+        if (ov.city != null && ov.city!.isNotEmpty) {
+          m.place.city = ov.city;
+          m.place.region = ov.region;
+          m.place.country = ov.country;
+          m.place.hasLocation = true;
+          m.place.label = m.place.displayPlace;
+        }
       }
     }
   }
@@ -165,8 +218,9 @@ class GalleryStore extends ChangeNotifier {
     return snap.label;
   }
 
-  /// Scans internal device storage for ALL images and videos via PhotoManager.
-  Future<void> scanDeviceMedia({bool requestPermission = true}) async {
+  /// Scans internal device storage for ALL images and videos, then automatically
+  /// starts on-device GPS resolution (fixing Android 10+ latlngAsync) & ML Kit face categorization.
+  Future<void> scanDeviceMedia({bool requestPermission = true, bool runAnalysis = true}) async {
     isScanning = true;
     scanError = null;
     notifyListeners();
@@ -211,7 +265,7 @@ class GalleryStore extends ChangeNotifier {
 
       for (final path in paths) {
         final albumName = path.name.trim().isEmpty ? 'Internal Storage' : path.name.trim();
-        if (path.isAll) continue; // Prefer concrete device folder names first
+        if (path.isAll) continue;
         final count = await path.assetCountAsync;
         if (count == 0) continue;
         final batch = await path.getAssetListPaged(page: 0, size: count.clamp(0, _maxAssetsPerAlbum));
@@ -224,7 +278,6 @@ class GalleryStore extends ChangeNotifier {
         }
       }
 
-      // Include fallback from "All" path in case OS returned only the combined album
       if (byId.isEmpty && paths.isNotEmpty) {
         final allPath = paths.firstWhere((p) => p.isAll, orElse: () => paths.first);
         final count = await allPath.assetCountAsync;
@@ -239,11 +292,24 @@ class GalleryStore extends ChangeNotifier {
         }
       }
 
-      // Merge album membership lists + user overlays
       final loaded = <GalleryMedia>[];
       byId.forEach((id, media) {
         final folderList = albumsById[id]?.toList() ?? [media.deviceAlbum];
         final ov = _overlays[id];
+        final place = media.place;
+        if (ov?.lat != null && ov?.lng != null) {
+          place.hasLocation = true;
+          place.lat = ov!.lat;
+          place.lng = ov.lng;
+        }
+        if (ov?.city != null && ov!.city!.isNotEmpty) {
+          place.city = ov.city;
+          place.region = ov.region;
+          place.country = ov.country;
+          place.hasLocation = true;
+          place.label = place.displayPlace;
+        }
+
         loaded.add(GalleryMedia(
           id: media.id,
           assetId: media.assetId,
@@ -258,7 +324,7 @@ class GalleryStore extends ChangeNotifier {
           orientation: media.orientation,
           deviceAlbum: media.deviceAlbum,
           deviceAlbums: folderList,
-          place: media.place,
+          place: place,
           personIds: ov != null ? List<String>.from(ov.personIds) : [],
           category: media.category,
           tags: ov != null ? List<String>.from(ov.tags) : [],
@@ -268,6 +334,9 @@ class GalleryStore extends ChangeNotifier {
           width: media.width,
           height: media.height,
           mimeType: media.mimeType,
+          faceCount: (ov?.faceScanned ?? false) ? ov!.faceCount : null,
+          hasSmilingFace: ov?.hasSmilingFace ?? false,
+          detectedFaces: ov != null ? List<DetectedFaceBox>.from(ov.detectedFaces) : [],
         ));
       });
 
@@ -279,6 +348,119 @@ class GalleryStore extends ChangeNotifier {
       isScanning = false;
       notifyListeners();
     }
+
+    if (runAnalysis && items.isNotEmpty) {
+      // Run GPS location & face detection asynchronously so gallery displays instantly!
+      Future.microtask(() async {
+        await resolveAllLocations();
+        await analyzeAllFaces();
+      });
+    }
+  }
+
+  /// Resolves real GPS coordinates (`latlngAsync` + EXIF fallback) & city names for unscanned items.
+  Future<void> resolveAllLocations({bool force = false}) async {
+    if (isResolvingLocations) return;
+    final targets = items.where((m) {
+      if (m.trashed) return false;
+      if (force) return true;
+      final ov = _overlays[m.id];
+      return ov == null || !ov.locationChecked;
+    }).take(_maxAutoAnalyzeBatch).toList();
+
+    if (targets.isEmpty) return;
+
+    isResolvingLocations = true;
+    locDone = 0;
+    locTotal = targets.length;
+    notifyListeners();
+
+    var dirty = false;
+    for (final m in targets) {
+      if (_analysisCancelRequested) break;
+      final resolved = await _intelligence.extractLocation(m);
+      final ov = _overlayFor(m.id);
+      ov.locationChecked = true;
+      if (resolved != null) {
+        m.place.hasLocation = true;
+        m.place.lat = resolved.lat;
+        m.place.lng = resolved.lng;
+        m.place.city = resolved.city;
+        m.place.region = resolved.region;
+        m.place.country = resolved.country;
+        m.place.label = m.place.displayPlace;
+
+        ov.lat = resolved.lat;
+        ov.lng = resolved.lng;
+        ov.city = resolved.city;
+        ov.region = resolved.region;
+        ov.country = resolved.country;
+        dirty = true;
+      }
+      locDone++;
+      if (locDone % 5 == 0 || locDone == locTotal) {
+        notifyListeners();
+        if (dirty) {
+          await _persist();
+          dirty = false;
+        }
+      }
+    }
+
+    if (dirty) await _persist();
+    isResolvingLocations = false;
+    notifyListeners();
+  }
+
+  /// Runs offline Google ML Kit Face Detection to auto-categorize Single, Two-Person, Group, Smiling & No-People photos.
+  Future<void> analyzeAllFaces({bool force = false}) async {
+    if (isAnalyzingFaces) return;
+    final targets = items.where((m) {
+      if (m.isVideo || m.trashed) return false;
+      if (force) return true;
+      final ov = _overlays[m.id];
+      return ov == null || !ov.faceScanned;
+    }).take(_maxAutoAnalyzeBatch).toList();
+
+    if (targets.isEmpty) return;
+
+    isAnalyzingFaces = true;
+    faceDone = 0;
+    faceTotal = targets.length;
+    notifyListeners();
+
+    var dirty = false;
+    for (final m in targets) {
+      if (_analysisCancelRequested) break;
+      final result = await _intelligence.detectFaces(m);
+      final ov = _overlayFor(m.id);
+      ov.faceScanned = true;
+      if (result != null) {
+        m.faceCount = result.faceCount;
+        m.hasSmilingFace = result.hasSmilingFace;
+        m.detectedFaces = result.boxes;
+
+        ov.faceCount = result.faceCount;
+        ov.hasSmilingFace = result.hasSmilingFace;
+        ov.detectedFaces = result.boxes;
+        dirty = true;
+      } else {
+        m.faceCount = 0;
+        ov.faceCount = 0;
+      }
+      faceDone++;
+      if (faceDone % 4 == 0 || faceDone == faceTotal) {
+        notifyListeners();
+        if (dirty) {
+          await _persist();
+          dirty = false;
+        }
+      }
+    }
+
+    if (dirty) await _persist();
+    isAnalyzingFaces = false;
+    notifyListeners();
   }
 
   GalleryMedia _entityToMedia(AssetEntity entity, String folder) {
@@ -363,7 +545,6 @@ class GalleryStore extends ChangeNotifier {
 
   Future<void> openAppSettings() => PhotoManager.openSetting();
 
-  /// Adds a single photo or video using system picker (great fallback for partial access).
   Future<GalleryMedia?> importFromPicker({required bool isVideo, required ImageSource source}) async {
     try {
       final XFile? file = isVideo
@@ -419,13 +600,33 @@ class GalleryStore extends ChangeNotifier {
       filter = const ActiveFilter();
       currentTab = 0;
       notifyListeners();
+
+      // Analyze face count & EXIF GPS on newly picked photo
+      if (!isVideo) {
+        final loc = await _intelligence.extractLocation(media);
+        if (loc != null) {
+          media.place.hasLocation = true;
+          media.place.lat = loc.lat;
+          media.place.lng = loc.lng;
+          media.place.city = loc.city;
+          media.place.region = loc.region;
+          media.place.country = loc.country;
+          media.place.label = media.place.displayPlace;
+        }
+        final face = await _intelligence.detectFaces(media);
+        if (face != null) {
+          media.faceCount = face.faceCount;
+          media.hasSmilingFace = face.hasSmilingFace;
+          media.detectedFaces = face.boxes;
+        }
+        notifyListeners();
+      }
       return media;
     } catch (_) {
       return null;
     }
   }
 
-  /// Permanently removes trashed device assets from the phone (only after explicit user confirmation).
   Future<int> deletePermanentlyFromDevice(List<String> ids) async {
     final nativeIds = ids.where((id) => mediaById(id)?.assetId != null).toList();
     if (nativeIds.isEmpty) return 0;
@@ -451,11 +652,12 @@ class GalleryStore extends ChangeNotifier {
         id: 'welcome',
         isUser: false,
         text:
-            'Hi! I\'m **DGallery Agent**. I read your real device **images & videos** — organized by time, folders, GPS locations, categories, tags, and people you label.\n\nTry asking a question, filtering, or organizing (with one-tap **Undo**):',
+            'Hi! I\'m **DGallery Agent**. I analyze your phone\'s real **images & videos** using on-device **ML Kit face detection** and **GPS reverse geocoding**.\n\nTry asking:',
         actions: [
-          AgentActionChip(label: 'Summarize gallery', type: 'prompt', payload: 'Summarize my gallery'),
-          AgentActionChip(label: 'Show videos', type: 'prompt', payload: 'Show videos'),
-          AgentActionChip(label: 'Show screenshots', type: 'prompt', payload: 'Show screenshots'),
+          AgentActionChip(label: 'Single photos', type: 'prompt', payload: 'Show single photos'),
+          AgentActionChip(label: 'Two-person photos', type: 'prompt', payload: 'Show two person photos'),
+          AgentActionChip(label: 'Group photos', type: 'prompt', payload: 'Show group photos'),
+          AgentActionChip(label: 'Summarize', type: 'prompt', payload: 'Summarize my gallery'),
         ],
       ),
     );
@@ -496,6 +698,53 @@ class GalleryStore extends ChangeNotifier {
   List<GalleryMedia> get activeItems =>
       items.where((m) => !m.trashed && !m.archived).toList();
 
+  List<GalleryMedia> itemsForPeopleGroup(PeopleGroupFilter g) {
+    return activeItems.where((m) {
+      if (m.isVideo) return false;
+      final c = m.faceCount;
+      if (c == null) return false;
+      switch (g) {
+        case PeopleGroupFilter.allWithPeople:
+          return c >= 1;
+        case PeopleGroupFilter.single:
+          return c == 1;
+        case PeopleGroupFilter.twoPeople:
+          return c == 2;
+        case PeopleGroupFilter.group:
+          return c >= 3;
+        case PeopleGroupFilter.smiling:
+          return m.hasSmilingFace;
+        case PeopleGroupFilter.noPeople:
+          return c == 0;
+      }
+    }).toList();
+  }
+
+  List<CitySummary> get citySummaries {
+    final map = <String, List<GalleryMedia>>{};
+    for (final m in activeItems) {
+      if (!m.place.hasLocation) continue;
+      final key = (m.place.city != null && m.place.city!.isNotEmpty)
+          ? m.place.city!
+          : (m.place.country != null && m.place.country!.isNotEmpty)
+              ? m.place.country!
+              : '${m.place.lat!.toStringAsFixed(2)}, ${m.place.lng!.toStringAsFixed(2)}';
+      map.putIfAbsent(key, () => []).add(m);
+    }
+    final list = map.entries
+        .map((e) => CitySummary(
+              city: e.key,
+              country: e.value.first.place.country,
+              count: e.value.length,
+              mapX: e.value.first.place.mapX,
+              mapY: e.value.first.place.mapY,
+              cover: e.value.first,
+            ))
+        .toList()
+      ..sort((a, b) => b.count.compareTo(a.count));
+    return list;
+  }
+
   List<DeviceAlbumSummary> get deviceAlbums {
     final map = <String, List<GalleryMedia>>{};
     for (final m in activeItems) {
@@ -535,6 +784,27 @@ class GalleryStore extends ChangeNotifier {
       final set = f.mediaIds!.toSet();
       list = list.where((m) => set.contains(m.id)).toList();
     }
+    if (f.peopleGroup != null) {
+      list = list.where((m) {
+        if (m.isVideo) return false;
+        final c = m.faceCount;
+        if (c == null) return false;
+        switch (f.peopleGroup!) {
+          case PeopleGroupFilter.allWithPeople:
+            return c >= 1;
+          case PeopleGroupFilter.single:
+            return c == 1;
+          case PeopleGroupFilter.twoPeople:
+            return c == 2;
+          case PeopleGroupFilter.group:
+            return c >= 3;
+          case PeopleGroupFilter.smiling:
+            return m.hasSmilingFace;
+          case PeopleGroupFilter.noPeople:
+            return c == 0;
+        }
+      }).toList();
+    }
     if (f.personId != null) {
       list = list.where((m) => m.personIds.contains(f.personId)).toList();
     }
@@ -544,6 +814,16 @@ class GalleryStore extends ChangeNotifier {
     if (f.deviceAlbum != null) {
       final d = f.deviceAlbum!.toLowerCase();
       list = list.where((m) => m.deviceAlbum.toLowerCase() == d || m.deviceAlbums.any((a) => a.toLowerCase() == d)).toList();
+    }
+    if (f.city != null) {
+      final ci = f.city!.toLowerCase();
+      list = list.where((m) {
+        final p = m.place;
+        return (p.city?.toLowerCase() == ci) ||
+            (p.country?.toLowerCase() == ci) ||
+            (p.region?.toLowerCase() == ci) ||
+            p.displayPlace.toLowerCase().contains(ci);
+      }).toList();
     }
     if (f.timeOfDay != null) {
       list = list.where((m) => m.timeOfDay.toLowerCase() == f.timeOfDay!.toLowerCase()).toList();
@@ -585,8 +865,13 @@ class GalleryStore extends ChangeNotifier {
           m.title,
           m.isVideo ? 'video clip movie' : 'photo image',
           m.category,
+          m.peopleGroupLabel,
+          if (m.hasSmilingFace) 'smiling smile happy',
           m.deviceAlbum,
           m.deviceAlbums.join(' '),
+          m.place.city ?? '',
+          m.place.region ?? '',
+          m.place.country ?? '',
           m.timeOfDay,
           m.season,
           m.orientation,
@@ -667,7 +952,7 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Mutations (virtual overlays — never alter original files without explicit delete confirmation)
+  // Mutations
   void toggleSelect(String id) {
     if (selectedIds.contains(id)) {
       selectedIds.remove(id);
@@ -722,6 +1007,23 @@ class GalleryStore extends ChangeNotifier {
     pushHistory('Rename "${m.title}"');
     m.title = t;
     _overlayFor(id).customTitle = t;
+    _persist();
+    notifyListeners();
+  }
+
+  void setManualLocation(String id, String city, String country) {
+    final m = mediaById(id);
+    final c = city.trim();
+    if (m == null || c.isEmpty) return;
+    pushHistory('Set location of "${m.title}"');
+    m.place.hasLocation = true;
+    m.place.city = c;
+    m.place.country = country.trim().isEmpty ? null : country.trim();
+    m.place.label = m.place.displayPlace;
+    final ov = _overlayFor(id);
+    ov.locationChecked = true;
+    ov.city = m.place.city;
+    ov.country = m.place.country;
     _persist();
     notifyListeners();
   }
