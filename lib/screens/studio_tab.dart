@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/studio_models.dart';
 import '../services/gallery_store.dart';
+import '../widgets/local_llm_sheet.dart';
 import '../widgets/photo_image.dart';
 import 'photo_editor_screen.dart';
 import 'video_editor_screen.dart';
@@ -188,6 +189,7 @@ class _StudioTabState extends State<StudioTab> {
         endSec: template != null && m.isVideo ? math.min(dur, template.clipDurationSec * 1.6) : dur,
         sourceDurationSec: dur,
         transitionId: i == 0 ? 'cut' : (template?.transitionId ?? 'fade'),
+        motion: m.isVideo ? ClipMotion.none : (template?.motion ?? ClipMotion.zoomIn),
       ));
     }
     if (clips.isEmpty) return;
@@ -201,6 +203,8 @@ class _StudioTabState extends State<StudioTab> {
           filterId: template?.filterId ?? 'none',
           effectId: template?.effectId ?? 'none',
           initialTitle: template?.defaultText,
+          initialBlurBackground: template?.blurBackground ?? true,
+          initialMotion: template?.motion ?? ClipMotion.zoomIn,
         ),
       ),
     );
@@ -307,6 +311,47 @@ class _StudioTabState extends State<StudioTab> {
               _launchWithIds(recent, template: StudioTemplate.templates.first);
             },
           ),
+        ),
+        const SizedBox(height: 10),
+
+        // Free Offline Local AI Models Card
+        AnimatedBuilder(
+          animation: widget.store.llm,
+          builder: (context, _) {
+            final llm = widget.store.llm;
+            final ready = llm.isLoaded && llm.activeModelName != null;
+            return Card(
+              elevation: 0,
+              color: ready ? const Color(0xFF14B8A6).withValues(alpha: 0.12) : scheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: ready ? const Color(0xFF14B8A6).withValues(alpha: 0.55) : scheme.outlineVariant.withValues(alpha: 0.6),
+                ),
+              ),
+              child: ListTile(
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: (ready ? const Color(0xFF14B8A6) : scheme.primary).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.memory_rounded, color: ready ? const Color(0xFF0D9488) : scheme.primary),
+                ),
+                title: const Text('Free Offline Local LLMs', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                subtitle: Text(
+                  ready
+                      ? 'Active: ${llm.activeModelName} · Zero API key'
+                      : 'Download SmolLM2 / Qwen2.5 / Llama 3.2 (HuggingFace GGUF)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 15),
+                onTap: () => LocalLlmSheet.show(context, widget.store.llm),
+              ),
+            );
+          },
         ),
         const SizedBox(height: 20),
 

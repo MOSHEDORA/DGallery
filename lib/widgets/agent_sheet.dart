@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/gallery_models.dart';
 import '../services/ai_agent_service.dart';
 import '../services/gallery_store.dart';
+import 'local_llm_sheet.dart';
 import 'photo_image.dart';
 
 class AgentSheet extends StatefulWidget {
@@ -86,6 +87,9 @@ class _AgentSheetState extends State<AgentSheet> {
         Navigator.pop(context);
         widget.onInspectMedia(chip.payload as String);
         break;
+      case 'models':
+        LocalLlmSheet.show(context, store.llm);
+        break;
     }
   }
 
@@ -119,9 +123,14 @@ class _AgentSheetState extends State<AgentSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return AnimatedBuilder(
-      animation: widget.store,
+      animation: Listenable.merge([widget.store, widget.store.llm]),
       builder: (context, _) {
         final store = widget.store;
+        final llm = store.llm;
+        final llmReady = llm.isLoaded && llm.activeModelName != null;
+        final llmShortName = llmReady
+            ? llm.activeModelName!.split(' ').take(2).join(' ')
+            : 'Local AI';
         return Container(
           height: MediaQuery.of(context).size.height * 0.84,
           margin: EdgeInsets.only(bottom: bottomInset),
@@ -139,7 +148,7 @@ class _AgentSheetState extends State<AgentSheet> {
                 decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(99)),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+                padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
                 child: Row(
                   children: [
                     Container(
@@ -157,11 +166,36 @@ class _AgentSheetState extends State<AgentSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('DGallery Agent', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                          Text('Real device images & videos · Undoable', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                          Text(
+                            llmReady ? 'On-device LLM ready · Undoable' : 'Real device media · Undoable',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
                         ],
                       ),
                     ),
+                    ActionChip(
+                      avatar: Icon(
+                        Icons.memory_rounded,
+                        size: 14,
+                        color: llmReady ? const Color(0xFF0D9488) : scheme.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        llmShortName,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: llmReady ? const Color(0xFF0D9488) : scheme.onSurface,
+                        ),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: llmReady ? const Color(0xFF14B8A6).withValues(alpha: 0.14) : null,
+                      side: BorderSide(color: llmReady ? const Color(0xFF14B8A6).withValues(alpha: 0.5) : scheme.outlineVariant),
+                      onPressed: () => LocalLlmSheet.show(context, llm),
+                    ),
                     TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6)),
                       onPressed: store.canUndo
                           ? () {
                               final label = store.undoLast();
@@ -174,12 +208,13 @@ class _AgentSheetState extends State<AgentSheet> {
                               }
                             }
                           : null,
-                      child: const Text('Undo'),
+                      child: const Text('Undo', style: TextStyle(fontSize: 12)),
                     ),
                     IconButton(
                       tooltip: 'Clear chat',
+                      visualDensity: VisualDensity.compact,
                       onPressed: store.clearChat,
-                      icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+                      icon: const Icon(Icons.delete_sweep_outlined, size: 19),
                     ),
                   ],
                 ),

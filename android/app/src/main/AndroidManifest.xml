@@ -10,6 +10,8 @@
         android:maxSdkVersion="32" />
     <!-- Optional GPS EXIF coordinates from photos & videos -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- One-time download of optional free local HuggingFace GGUF models -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="DGallery"

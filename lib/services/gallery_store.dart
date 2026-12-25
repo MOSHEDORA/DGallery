@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:photo_manager/photo_manager.dart' hide PermissionState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/gallery_models.dart';
+import 'local_llm_service.dart';
 import 'media_intelligence_service.dart';
 
 class _OverlaySnapshot {
@@ -60,6 +62,7 @@ class GalleryStore extends ChangeNotifier {
   bool _analysisCancelRequested = false;
 
   final MediaIntelligenceService _intelligence = MediaIntelligenceService();
+  final LocalLlmService llm = LocalLlmService();
 
   List<GalleryMedia> items = [];
   List<PersonCluster> people = [];
@@ -103,6 +106,7 @@ class GalleryStore extends ChangeNotifier {
 
   Future<void> init({bool autoScan = true}) async {
     await _loadOverlays();
+    unawaited(llm.init());
     if (messages.isEmpty) seedWelcomeMessage();
     if (autoScan) {
       await scanDeviceMedia(requestPermission: true);
@@ -116,6 +120,7 @@ class GalleryStore extends ChangeNotifier {
   void dispose() {
     _analysisCancelRequested = true;
     _intelligence.dispose();
+    llm.dispose();
     super.dispose();
   }
 
@@ -665,6 +670,22 @@ class GalleryStore extends ChangeNotifier {
 
   void addMessage(AgentMessage msg) {
     messages.add(msg);
+    notifyListeners();
+  }
+
+  void updateMessageText(String id, String text, {List<AgentActionChip>? actions}) {
+    final idx = messages.indexWhere((m) => m.id == id);
+    if (idx < 0) return;
+    final old = messages[idx];
+    messages[idx] = AgentMessage(
+      id: old.id,
+      isUser: old.isUser,
+      text: text,
+      receipt: old.receipt,
+      canUndo: old.canUndo,
+      previewIds: old.previewIds,
+      actions: actions ?? old.actions,
+    );
     notifyListeners();
   }
 

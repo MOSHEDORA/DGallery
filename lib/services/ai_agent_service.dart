@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../models/gallery_models.dart';
 import 'gallery_store.dart';
 
@@ -51,9 +53,10 @@ class AiAgentService {
     'Show group photos',
     'Show smiling photos',
     'Summarize my gallery',
+    'Open local AI models',
+    'Suggest a reel caption',
     'Show GPS photos',
     'Show videos',
-    'Show screenshots',
     'Scan faces',
     'Scan locations',
   ];
@@ -528,7 +531,22 @@ class AiAgentService {
       return;
     }
 
-    // 11. Natural Search / Filter
+    // 11. Local AI / LLM Manager command
+    if (RegExp(r'\b(local\s*(ai|llm)|offline\s*(ai|llm)|download\s*(ai|llm|model)|manage\s*models?|open\s*models?|hugging\s*face|gguf)\b').hasMatch(q)) {
+      final llm = store.llm;
+      final status = llm.isLoaded && llm.activeModelName != null
+          ? 'Active offline model: **${llm.activeModelName}** (100% on-device, zero API key).'
+          : 'No offline LLM loaded yet. Download a free HuggingFace GGUF model (**SmolLM2 360M**, **Qwen2.5 0.5B**, **Llama 3.2 1B**, or **Qwen2.5 1.5B**) — runs fully offline inside DGallery!';
+      store.addMessage(AgentMessage(
+        id: _uid(),
+        isUser: false,
+        text: status,
+        actions: const [AgentActionChip(label: 'Manage Local LLMs', type: 'models', payload: null)],
+      ));
+      return;
+    }
+
+    // 12. Natural Search / Filter
     final ents = _parse(store, q);
     if (ents.hasCriteria || RegExp(r'^(show|find|filter|display|search|get)\b').hasMatch(q)) {
       final matches = _resolve(store, ents);
@@ -554,6 +572,33 @@ class AiAgentService {
       return;
     }
 
+    // 13. Hybrid Free On-Device LLM Fallback (streaming!)
+    if (store.llm.isLoaded || store.llm.activeModelPath != null) {
+      final replyId = _uid();
+      final modelLabel = store.llm.activeModelName ?? 'Local LLM';
+      store.addMessage(AgentMessage(
+        id: replyId,
+        isUser: false,
+        text: 'Thinking locally with **$modelLabel**…',
+      ));
+      final ctx = _buildGalleryContext(store);
+      unawaited(() async {
+        final finalText = await store.llm.generateReply(
+          text,
+          galleryContext: ctx,
+          onToken: (partial) => store.updateMessageText(replyId, partial),
+        );
+        if (finalText == null || finalText.isEmpty) {
+          store.updateMessageText(
+            replyId,
+            'Could not generate a local response right now. Check your offline model in **Manage Local LLMs**.',
+            actions: const [AgentActionChip(label: 'Manage Local LLMs', type: 'models', payload: null)],
+          );
+        }
+      }());
+      return;
+    }
+
     store.addMessage(AgentMessage(
       id: _uid(),
       isUser: false,
@@ -561,7 +606,28 @@ class AiAgentService {
           '• **"Show single photos"** / **"Show two person photos"** / **"Show group photos"**\n'
           '• **"Show smiling photos"** / **"Scan faces"**\n'
           '• **"Show GPS photos"** / **"Scan locations"**\n'
-          '• **"Summarize my gallery"**',
+          '• **"Summarize my gallery"**\n\n'
+          'Want free **offline chat, reel ideas & AI captions**? Download a zero-API **HuggingFace GGUF model** to run right inside DGallery:',
+      actions: const [AgentActionChip(label: 'Download Free Local LLM', type: 'models', payload: null)],
     ));
+  }
+
+  static String _buildGalleryContext(GalleryStore store) {
+    final active = store.activeItems;
+    final photos = active.where((m) => !m.isVideo).length;
+    final videos = active.where((m) => m.isVideo).toList();
+    final vidDur = GalleryStore.formatTotalDuration(videos.fold<int>(0, (a, v) => a + v.durationSeconds));
+    final solo = store.itemsForPeopleGroup(PeopleGroupFilter.single).length;
+    final duo = store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).length;
+    final grp = store.itemsForPeopleGroup(PeopleGroupFilter.group).length;
+    final smiling = store.itemsForPeopleGroup(PeopleGroupFilter.smiling).length;
+    final cities = store.citySummaries.take(5).map((c) => '${c.city} (${c.count})').join(', ');
+    final folders = store.deviceAlbums.take(5).map((f) => '${f.name} (${f.count})').join(', ');
+    final albums = store.albums.map((a) => '${a.name} (${a.mediaIds.length})').join(', ');
+    return 'Total: ${active.length} items ($photos photos, ${videos.length} videos totaling $vidDur).\n'
+        'People detected: $solo single, $duo two-person, $grp group, $smiling smiling.\n'
+        'Top cities: ${cities.isEmpty ? 'none yet' : cities}.\n'
+        'Device folders: ${folders.isEmpty ? 'none' : folders}.\n'
+        'Custom albums: ${albums.isEmpty ? 'none' : albums}.';
   }
 }

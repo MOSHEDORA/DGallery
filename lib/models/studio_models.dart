@@ -2,26 +2,33 @@ import 'package:material_ui/material_ui.dart';
 
 import 'gallery_models.dart';
 
-/// Shared visual filter preset with both live Flutter ColorFilter matrix and FFmpeg filter string.
+enum TextFontStyle { modern, serif, mono, italic, outline }
+
+enum ClipMotion { none, zoomIn, zoomOut, panLeft, panRight }
+
+enum ExportQuality {
+  sd480('480p Fast', 480),
+  hd720('720p HD', 720),
+  fhd1080('1080p Full HD', 1080);
+
+  final String label;
+  final int shortEdge;
+  const ExportQuality(this.label, this.shortEdge);
+}
+
+enum BrushStyle { solid, glow, highlighter }
+
 class StudioFilterPreset {
   final String id;
   final String name;
-  final List<double>? matrix; // 4x5 ColorFilter matrix (null = Original)
-  final String ffmpegFilter; // FFmpeg -vf segment (empty = none)
-  final double brightness; // adjustment hint for pure-Dart preview/export
-  final double contrast;
-  final double saturation;
-  final double warmth;
+  final List<double>? matrix;
+  final String ffmpegFilter;
 
   const StudioFilterPreset({
     required this.id,
     required this.name,
     this.matrix,
     this.ffmpegFilter = '',
-    this.brightness = 0,
-    this.contrast = 1,
-    this.saturation = 1,
-    this.warmth = 0,
   });
 
   static const List<StudioFilterPreset> presets = [
@@ -30,9 +37,6 @@ class StudioFilterPreset {
       id: 'vivid',
       name: 'Vivid',
       ffmpegFilter: 'eq=saturation=1.45:contrast=1.12:brightness=0.03',
-      saturation: 1.45,
-      contrast: 1.12,
-      brightness: 0.03,
       matrix: [
         1.25, -0.10, -0.05, 0, 6,
         -0.08, 1.22, -0.06, 0, 6,
@@ -41,12 +45,20 @@ class StudioFilterPreset {
       ],
     ),
     StudioFilterPreset(
+      id: 'teal_orange',
+      name: 'Teal & Orange',
+      ffmpegFilter: 'colorbalance=rs=-0.12:gs=0.02:bs=0.16:rh=0.18:gh=0.06:bh=-0.12,eq=contrast=1.18:saturation=1.22',
+      matrix: [
+        1.14, 0.04, -0.04, 0, 8,
+        0.02, 1.04, 0.04, 0, 2,
+        -0.06, 0.12, 1.18, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    StudioFilterPreset(
       id: 'sunset',
       name: 'Warm Sunset',
       ffmpegFilter: 'colorbalance=rs=0.14:gs=0.04:bs=-0.12,eq=saturation=1.22:contrast=1.08',
-      warmth: 0.45,
-      saturation: 1.22,
-      contrast: 1.08,
       matrix: [
         1.18, 0.05, 0, 0, 12,
         0, 1.04, 0, 0, 4,
@@ -58,9 +70,6 @@ class StudioFilterPreset {
       id: 'golden',
       name: 'Golden Hour',
       ffmpegFilter: 'colorbalance=rs=0.12:gs=0.08:bs=-0.10,eq=brightness=0.04:saturation=1.18',
-      warmth: 0.35,
-      brightness: 0.04,
-      saturation: 1.18,
       matrix: [
         1.15, 0.06, 0, 0, 10,
         0.02, 1.08, 0, 0, 8,
@@ -70,10 +79,8 @@ class StudioFilterPreset {
     ),
     StudioFilterPreset(
       id: 'cinematic',
-      name: 'Cinematic Teal',
+      name: 'Cinematic',
       ffmpegFilter: 'colorbalance=rs=-0.08:gs=0.03:bs=0.12:rh=0.10:gh=0.02:bh=-0.06,eq=contrast=1.15:saturation=0.92',
-      contrast: 1.15,
-      saturation: 0.92,
       matrix: [
         0.96, 0.02, 0.08, 0, -4,
         0.02, 1.05, 0.06, 0, 2,
@@ -82,12 +89,20 @@ class StudioFilterPreset {
       ],
     ),
     StudioFilterPreset(
+      id: 'cyber',
+      name: 'Cyberpunk',
+      ffmpegFilter: 'colorbalance=rs=0.16:gs=-0.08:bs=0.22,eq=contrast=1.25:saturation=1.5',
+      matrix: [
+        1.22, 0.0, 0.12, 0, 8,
+        -0.06, 0.92, 0.10, 0, -4,
+        0.10, 0.04, 1.32, 0, 14,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    StudioFilterPreset(
       id: 'vintage',
       name: 'Vintage Film',
       ffmpegFilter: 'colorchannelmixer=.9:.1:.1:0:.1:.85:.05:0:.1:.1:.7:0,eq=contrast=0.92:brightness=0.05:saturation=0.78',
-      contrast: 0.92,
-      brightness: 0.05,
-      saturation: 0.78,
       matrix: [
         0.95, 0.12, 0.08, 0, 12,
         0.08, 0.90, 0.06, 0, 10,
@@ -96,12 +111,20 @@ class StudioFilterPreset {
       ],
     ),
     StudioFilterPreset(
+      id: 'matte',
+      name: 'Warm Matte',
+      ffmpegFilter: 'eq=contrast=0.88:brightness=0.06:saturation=0.85,colorbalance=rs=0.08:gs=0.04:bs=-0.04',
+      matrix: [
+        0.94, 0.06, 0.02, 0, 18,
+        0.04, 0.92, 0.02, 0, 15,
+        0.02, 0.04, 0.86, 0, 16,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    StudioFilterPreset(
       id: 'moody',
       name: 'Moody Dark',
       ffmpegFilter: 'eq=brightness=-0.08:contrast=1.24:saturation=0.72',
-      brightness: -0.08,
-      contrast: 1.24,
-      saturation: 0.72,
       matrix: [
         1.05, 0.04, 0.02, 0, -18,
         0.03, 1.04, 0.02, 0, -16,
@@ -110,12 +133,20 @@ class StudioFilterPreset {
       ],
     ),
     StudioFilterPreset(
+      id: 'dreamy',
+      name: 'Dreamy Pink',
+      ffmpegFilter: 'colorbalance=rs=0.14:gs=-0.02:bs=0.08,eq=brightness=0.06:saturation=0.95',
+      matrix: [
+        1.10, 0.04, 0.06, 0, 16,
+        0.02, 0.95, 0.04, 0, 8,
+        0.06, 0.04, 1.08, 0, 14,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    StudioFilterPreset(
       id: 'pastel',
       name: 'Soft Pastel',
       ffmpegFilter: 'eq=brightness=0.08:contrast=0.88:saturation=0.86',
-      brightness: 0.08,
-      contrast: 0.88,
-      saturation: 0.86,
       matrix: [
         0.94, 0.08, 0.04, 0, 18,
         0.04, 0.94, 0.06, 0, 18,
@@ -127,8 +158,6 @@ class StudioFilterPreset {
       id: 'bw',
       name: 'B&W Classic',
       ffmpegFilter: 'hue=s=0,eq=contrast=1.08',
-      saturation: 0.0,
-      contrast: 1.08,
       matrix: [
         0.299, 0.587, 0.114, 0, 0,
         0.299, 0.587, 0.114, 0, 0,
@@ -140,9 +169,6 @@ class StudioFilterPreset {
       id: 'noir',
       name: 'Noir',
       ffmpegFilter: 'hue=s=0,eq=contrast=1.38:brightness=-0.06',
-      saturation: 0.0,
-      contrast: 1.38,
-      brightness: -0.06,
       matrix: [
         0.40, 0.72, 0.16, 0, -28,
         0.40, 0.72, 0.16, 0, -28,
@@ -154,9 +180,6 @@ class StudioFilterPreset {
       id: 'cool',
       name: 'Crisp Cool',
       ffmpegFilter: 'colorbalance=rs=-0.08:gs=0.02:bs=0.14,eq=contrast=1.08:saturation=1.12',
-      warmth: -0.35,
-      contrast: 1.08,
-      saturation: 1.12,
       matrix: [
         0.92, 0, 0.04, 0, -4,
         0, 1.02, 0.04, 0, 2,
@@ -168,9 +191,6 @@ class StudioFilterPreset {
       id: 'retro',
       name: 'Retro Fade',
       ffmpegFilter: 'eq=brightness=0.06:contrast=0.84:saturation=0.80,colorbalance=rs=0.06:bs=0.06',
-      brightness: 0.06,
-      contrast: 0.84,
-      saturation: 0.80,
       matrix: [
         0.90, 0.08, 0.05, 0, 22,
         0.04, 0.88, 0.05, 0, 18,
@@ -182,8 +202,6 @@ class StudioFilterPreset {
       id: 'emerald',
       name: 'Emerald Pop',
       ffmpegFilter: 'colorbalance=rs=-0.04:gs=0.10:bs=0.02,eq=saturation=1.25:contrast=1.08',
-      saturation: 1.25,
-      contrast: 1.08,
       matrix: [
         0.95, 0.04, 0, 0, -2,
         0.04, 1.18, 0.02, 0, 6,
@@ -195,8 +213,6 @@ class StudioFilterPreset {
       id: 'sepia',
       name: 'Sepia',
       ffmpegFilter: 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131:0',
-      saturation: 0.25,
-      warmth: 0.65,
       matrix: [
         0.393, 0.769, 0.189, 0, 0,
         0.349, 0.686, 0.168, 0, 0,
@@ -208,6 +224,16 @@ class StudioFilterPreset {
 
   static StudioFilterPreset byId(String id) =>
       presets.firstWhere((p) => p.id == id, orElse: () => presets.first);
+
+  /// Blends this preset's matrix smoothly with identity by [intensity] (0..1).
+  List<double> blendedMatrix(double intensity) {
+    final t = intensity.clamp(0.0, 1.0);
+    if (matrix == null || t <= 0.001) {
+      return const [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+    }
+    const id = [1.0, 0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0, 1.0, 0];
+    return [for (var i = 0; i < 20; i++) id[i] + (matrix![i] - id[i]) * t];
+  }
 }
 
 class StudioEffect {
@@ -226,12 +252,15 @@ class StudioEffect {
   static const List<StudioEffect> effects = [
     StudioEffect(id: 'none', name: 'None', icon: Icons.block),
     StudioEffect(id: 'vignette', name: 'Vignette', icon: Icons.vignette, ffmpegFilter: 'vignette=PI/4'),
+    StudioEffect(id: 'cinema_bars', name: 'Cinema Bars', icon: Icons.width_full_outlined, ffmpegFilter: 'drawbox=y=0:w=iw:h=ih*0.10:color=black@1:t=fill,drawbox=y=ih*0.90:w=iw:h=ih*0.10:color=black@1:t=fill'),
     StudioEffect(id: 'blur', name: 'Soft Glow', icon: Icons.blur_on, ffmpegFilter: 'boxblur=3:1'),
     StudioEffect(id: 'sharpen', name: 'Sharpen', icon: Icons.deblur, ffmpegFilter: 'unsharp=5:5:1.2:5:5:0.0'),
     StudioEffect(id: 'grain', name: 'Film Grain', icon: Icons.grain, ffmpegFilter: 'noise=alls=14:allf=t+u'),
     StudioEffect(id: 'vhs', name: 'VHS Retro', icon: Icons.tv, ffmpegFilter: 'eq=contrast=1.12:saturation=0.82,noise=alls=18:allf=t,vignette=PI/5'),
+    StudioEffect(id: 'glitch', name: 'RGB Glitch', icon: Icons.electric_bolt, ffmpegFilter: 'rgbashift=rh=-4:bh=4'),
     StudioEffect(id: 'dream', name: 'Warm Dream', icon: Icons.wb_twilight, ffmpegFilter: 'colorbalance=rs=0.10:gs=0.04:bs=-0.06,boxblur=1:1'),
-    StudioEffect(id: 'neon', name: 'Neon Edge', icon: Icons.bolt, ffmpegFilter: 'eq=contrast=1.35:saturation=1.6'),
+    StudioEffect(id: 'neon', name: 'Neon Pop', icon: Icons.bolt, ffmpegFilter: 'eq=contrast=1.35:saturation=1.65'),
+    StudioEffect(id: 'duotone', name: 'Duotone', icon: Icons.contrast, ffmpegFilter: 'hue=s=0,colorbalance=rs=-0.15:gs=0.06:bs=0.22'),
     StudioEffect(id: 'mirror', name: 'Mirror', icon: Icons.flip, ffmpegFilter: 'hflip'),
   ];
 
@@ -242,7 +271,7 @@ class StudioEffect {
 class StudioTransition {
   final String id;
   final String name;
-  final String xfadeName; // real FFmpeg xfade transition name
+  final String xfadeName;
   final IconData icon;
 
   const StudioTransition({
@@ -259,9 +288,11 @@ class StudioTransition {
     StudioTransition(id: 'fadewhite', name: 'Flash White', xfadeName: 'fadewhite', icon: Icons.flash_on),
     StudioTransition(id: 'slideleft', name: 'Slide Left', xfadeName: 'slideleft', icon: Icons.arrow_back),
     StudioTransition(id: 'slideright', name: 'Slide Right', xfadeName: 'slideright', icon: Icons.arrow_forward),
-    StudioTransition(id: 'wipeleft', name: 'Wipe', xfadeName: 'wipeleft', icon: Icons.view_carousel_outlined),
+    StudioTransition(id: 'wipeleft', name: 'Wipe Left', xfadeName: 'wipeleft', icon: Icons.view_carousel_outlined),
     StudioTransition(id: 'circleopen', name: 'Iris Open', xfadeName: 'circleopen', icon: Icons.circle_outlined),
+    StudioTransition(id: 'circleclose', name: 'Iris Close', xfadeName: 'circleclose', icon: Icons.adjust),
     StudioTransition(id: 'zoomin', name: 'Zoom In', xfadeName: 'zoomin', icon: Icons.zoom_in),
+    StudioTransition(id: 'pixelize', name: 'Pixelize', xfadeName: 'pixelize', icon: Icons.grid_on),
     StudioTransition(id: 'radial', name: 'Radial', xfadeName: 'radial', icon: Icons.radar),
   ];
 
@@ -272,25 +303,36 @@ class StudioTransition {
 class StudioAspect {
   final String id;
   final String label;
-  final double? ratio; // null = Original
-  final int outW;
-  final int outH;
+  final double? ratio;
 
-  const StudioAspect({
-    required this.id,
-    required this.label,
-    required this.ratio,
-    required this.outW,
-    required this.outH,
-  });
+  const StudioAspect({required this.id, required this.label, required this.ratio});
+
+  (int, int) dimensionsFor(ExportQuality q) {
+    final s = q.shortEdge;
+    switch (id) {
+      case '9_16':
+        return (s, ((s * 16) ~/ 9) & ~1);
+      case '16_9':
+        return (((s * 16) ~/ 9) & ~1, s);
+      case '4_5':
+        return (s, ((s * 5) ~/ 4) & ~1);
+      case '3_4':
+        return (s, ((s * 4) ~/ 3) & ~1);
+      case '2_3':
+        return (s, ((s * 3) ~/ 2) & ~1);
+      default:
+        return (s, s);
+    }
+  }
 
   static const List<StudioAspect> options = [
-    StudioAspect(id: 'orig', label: 'Original', ratio: null, outW: 1080, outH: 1080),
-    StudioAspect(id: '9_16', label: '9:16', ratio: 9 / 16, outW: 720, outH: 1280),
-    StudioAspect(id: '16_9', label: '16:9', ratio: 16 / 9, outW: 1280, outH: 720),
-    StudioAspect(id: '1_1', label: '1:1', ratio: 1.0, outW: 1080, outH: 1080),
-    StudioAspect(id: '4_5', label: '4:5', ratio: 4 / 5, outW: 864, outH: 1080),
-    StudioAspect(id: '3_4', label: '3:4', ratio: 3 / 4, outW: 810, outH: 1080),
+    StudioAspect(id: 'orig', label: 'Original', ratio: null),
+    StudioAspect(id: '9_16', label: '9:16', ratio: 9 / 16),
+    StudioAspect(id: '16_9', label: '16:9', ratio: 16 / 9),
+    StudioAspect(id: '1_1', label: '1:1', ratio: 1.0),
+    StudioAspect(id: '4_5', label: '4:5', ratio: 4 / 5),
+    StudioAspect(id: '3_4', label: '3:4', ratio: 3 / 4),
+    StudioAspect(id: '2_3', label: '2:3', ratio: 2 / 3),
   ];
 
   static StudioAspect byId(String id) =>
@@ -299,56 +341,121 @@ class StudioAspect {
 
 class OverlayTextItem {
   String text;
-  double nx; // 0..1 normalized center X
-  double ny; // 0..1 normalized center Y
+  double nx;
+  double ny;
   Color color;
+  Color bgColor;
   double fontSize;
+  double rotation; // radians
   bool hasBackground;
-  bool bold;
+  TextFontStyle fontStyle;
 
   OverlayTextItem({
     required this.text,
     this.nx = 0.5,
     this.ny = 0.8,
     this.color = Colors.white,
+    this.bgColor = Colors.black,
     this.fontSize = 24,
+    this.rotation = 0.0,
     this.hasBackground = true,
-    this.bold = true,
+    this.fontStyle = TextFontStyle.modern,
   });
+
+  TextStyle toTextStyle() {
+    switch (fontStyle) {
+      case TextFontStyle.serif:
+        return TextStyle(fontFamily: 'serif', color: color, fontSize: fontSize, fontWeight: FontWeight.w700);
+      case TextFontStyle.mono:
+        return TextStyle(fontFamily: 'monospace', color: color, fontSize: fontSize, fontWeight: FontWeight.w700, letterSpacing: 1.2);
+      case TextFontStyle.italic:
+        return TextStyle(fontStyle: FontStyle.italic, color: color, fontSize: fontSize, fontWeight: FontWeight.w600);
+      case TextFontStyle.outline:
+        return TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w900,
+          shadows: [
+            Shadow(color: color.withValues(alpha: 0.85), blurRadius: 12),
+            const Shadow(color: Colors.black, offset: Offset(1.5, 1.5), blurRadius: 3),
+          ],
+        );
+      case TextFontStyle.modern:
+        return TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+          shadows: const [Shadow(color: Colors.black54, blurRadius: 4)],
+        );
+    }
+  }
 
   OverlayTextItem copy() => OverlayTextItem(
         text: text,
         nx: nx,
         ny: ny,
         color: color,
+        bgColor: bgColor,
         fontSize: fontSize,
+        rotation: rotation,
         hasBackground: hasBackground,
-        bold: bold,
+        fontStyle: fontStyle,
       );
 }
 
 class OverlayStickerItem {
-  String emoji;
+  String label; // emoji or graphic stamp text
+  bool isStamp;
   double nx;
   double ny;
   double scale;
 
   OverlayStickerItem({
-    required this.emoji,
+    required this.label,
+    this.isStamp = false,
     this.nx = 0.5,
     this.ny = 0.5,
     this.scale = 1.0,
   });
 
-  OverlayStickerItem copy() => OverlayStickerItem(emoji: emoji, nx: nx, ny: ny, scale: scale);
+  OverlayStickerItem copy() => OverlayStickerItem(
+        label: label,
+        isStamp: isStamp,
+        nx: nx,
+        ny: ny,
+        scale: scale,
+      );
 }
 
 class DrawStroke {
-  final List<Offset> points; // normalized 0..1
+  final List<Offset> points;
   final Color color;
   final double strokeWidth;
+  final BrushStyle style;
 
-  DrawStroke({required this.points, required this.color, required this.strokeWidth});
+  DrawStroke({
+    required this.points,
+    required this.color,
+    required this.strokeWidth,
+    this.style = BrushStyle.solid,
+  });
+}
+
+class TimedCaption {
+  final String id;
+  String text;
+  double startSec;
+  double endSec;
+  Color color;
+
+  TimedCaption({
+    required this.id,
+    required this.text,
+    required this.startSec,
+    required this.endSec,
+    this.color = Colors.white,
+  });
 }
 
 class TimelineClip {
@@ -360,10 +467,11 @@ class TimelineClip {
   double speed;
   bool muted;
   bool reversed;
-  int rotateQuarter; // 0,1,2,3
+  int rotateQuarter;
   bool flipH;
-  String transitionId; // transition leading INTO this clip (index > 0)
+  String transitionId;
   double transitionDurationSec;
+  ClipMotion motion;
 
   TimelineClip({
     required this.id,
@@ -378,6 +486,7 @@ class TimelineClip {
     this.flipH = false,
     this.transitionId = 'cut',
     this.transitionDurationSec = 0.5,
+    this.motion = ClipMotion.none,
   });
 
   double get trimmedDuration => (endSec - startSec).clamp(0.3, 600.0);
@@ -396,19 +505,22 @@ class TimelineClip {
         flipH: flipH,
         transitionId: transitionId,
         transitionDurationSec: transitionDurationSec,
+        motion: motion,
       );
 }
 
 class StudioTemplate {
   final String id;
   final String title;
-  final String category; // Reels | Travel | Memories | Fast Cuts | Aesthetic
+  final String category;
   final String subtitle;
   final String aspectId;
   final String filterId;
   final String effectId;
   final String transitionId;
   final double clipDurationSec;
+  final ClipMotion motion;
+  final bool blurBackground;
   final int minClips;
   final String? defaultText;
   final Color colorA;
@@ -424,6 +536,8 @@ class StudioTemplate {
     required this.effectId,
     required this.transitionId,
     required this.clipDurationSec,
+    this.motion = ClipMotion.zoomIn,
+    this.blurBackground = true,
     required this.minClips,
     this.defaultText,
     required this.colorA,
@@ -435,16 +549,17 @@ class StudioTemplate {
       id: 'travel_reel',
       title: 'Travel Reel',
       category: 'Travel',
-      subtitle: 'Cinematic Teal · Slide Left · 2.5s pacing',
+      subtitle: 'Teal & Orange · Slide Left · Blur BG · Zoom',
       aspectId: '9_16',
-      filterId: 'cinematic',
+      filterId: 'teal_orange',
       effectId: 'vignette',
       transitionId: 'slideleft',
       clipDurationSec: 2.5,
+      motion: ClipMotion.zoomIn,
       minClips: 2,
       defaultText: 'TRAVEL DIARIES',
       colorA: Color(0xFF0F4C5C),
-      colorB: Color(0xFF2C7A7B),
+      colorB: Color(0xFFEA580C),
     ),
     StudioTemplate(
       id: 'fast_beat',
@@ -456,10 +571,27 @@ class StudioTemplate {
       effectId: 'sharpen',
       transitionId: 'zoomin',
       clipDurationSec: 1.2,
+      motion: ClipMotion.zoomIn,
       minClips: 3,
       defaultText: 'BEST MOMENTS',
       colorA: Color(0xFF9A3412),
-      colorB: Color(0xFFEA580C),
+      colorB: Color(0xFFF59E0B),
+    ),
+    StudioTemplate(
+      id: 'neon_night',
+      title: 'Neon Nightlife',
+      category: 'Reels',
+      subtitle: 'Cyberpunk · RGB Glitch · Pixelize',
+      aspectId: '9_16',
+      filterId: 'cyber',
+      effectId: 'glitch',
+      transitionId: 'pixelize',
+      clipDurationSec: 1.6,
+      motion: ClipMotion.panLeft,
+      minClips: 2,
+      defaultText: 'NIGHT VIBES',
+      colorA: Color(0xFF4C1D95),
+      colorB: Color(0xFF0284C7),
     ),
     StudioTemplate(
       id: 'golden_memories',
@@ -471,6 +603,7 @@ class StudioTemplate {
       effectId: 'dream',
       transitionId: 'fadewhite',
       clipDurationSec: 2.5,
+      motion: ClipMotion.zoomOut,
       minClips: 2,
       defaultText: 'Golden Days',
       colorA: Color(0xFF92400E),
@@ -480,16 +613,18 @@ class StudioTemplate {
       id: 'cinema_montage',
       title: 'Cinema Montage',
       category: 'Reels',
-      subtitle: 'Moody Dark · Dissolve · 16:9 widescreen',
+      subtitle: 'Moody · 2.39:1 Cinema Bars · Dissolve',
       aspectId: '16_9',
       filterId: 'moody',
-      effectId: 'vignette',
+      effectId: 'cinema_bars',
       transitionId: 'fade',
       clipDurationSec: 3.0,
+      motion: ClipMotion.panRight,
+      blurBackground: false,
       minClips: 2,
       defaultText: 'A SHORT FILM',
       colorA: Color(0xFF1F2937),
-      colorB: Color(0xFF374151),
+      colorB: Color(0xFF4B5563),
     ),
     StudioTemplate(
       id: 'retro_vhs',
@@ -503,7 +638,7 @@ class StudioTemplate {
       clipDurationSec: 2.2,
       minClips: 2,
       defaultText: 'REC ● 1998',
-      colorA: Color(0xFF4C1D95),
+      colorA: Color(0xFF3B0764),
       colorB: Color(0xFF6D28D9),
     ),
     StudioTemplate(
@@ -525,9 +660,9 @@ class StudioTemplate {
       id: 'friends_throwback',
       title: 'Friends Throwback',
       category: 'Memories',
-      subtitle: 'Retro Fade · Wipe · Square 1:1',
+      subtitle: 'Warm Matte · Wipe Left · Square 1:1',
       aspectId: '1_1',
-      filterId: 'retro',
+      filterId: 'matte',
       effectId: 'grain',
       transitionId: 'wipeleft',
       clipDurationSec: 2.0,
@@ -540,46 +675,63 @@ class StudioTemplate {
       id: 'solo_aesthetic',
       title: 'Solo Aesthetic',
       category: 'Aesthetic',
-      subtitle: 'Soft Pastel · Dissolve · Calm 9:16',
+      subtitle: 'Dreamy Pink · Dissolve · Calm 9:16',
       aspectId: '9_16',
-      filterId: 'pastel',
+      filterId: 'dreamy',
       effectId: 'dream',
       transitionId: 'fade',
       clipDurationSec: 2.8,
+      motion: ClipMotion.zoomOut,
       minClips: 2,
       defaultText: 'JUST VIBES',
-      colorA: Color(0xFF475569),
-      colorB: Color(0xFF94A3B8),
+      colorA: Color(0xFF831843),
+      colorB: Color(0xFFF472B6),
     ),
     StudioTemplate(
       id: 'noir_story',
       title: 'Noir Story',
       category: 'Aesthetic',
-      subtitle: 'B&W Noir · Fade Black · Dramatic',
+      subtitle: 'B&W Noir · Cinema Bars · Fade Black',
       aspectId: '16_9',
       filterId: 'noir',
-      effectId: 'vignette',
+      effectId: 'cinema_bars',
       transitionId: 'fadeblack',
       clipDurationSec: 3.2,
+      blurBackground: false,
       minClips: 2,
       defaultText: 'CHAPTER ONE',
       colorA: Color(0xFF111827),
-      colorB: Color(0xFF4B5563),
+      colorB: Color(0xFF374151),
+    ),
+    StudioTemplate(
+      id: 'slowmo_cinema',
+      title: 'Slow-Mo Vibe',
+      category: 'Travel',
+      subtitle: 'Crisp Cool · Iris Close · 2.6s smooth',
+      aspectId: '9_16',
+      filterId: 'cool',
+      effectId: 'vignette',
+      transitionId: 'circleclose',
+      clipDurationSec: 2.6,
+      minClips: 2,
+      defaultText: 'SLOW DOWN',
+      colorA: Color(0xFF1E3A8A),
+      colorB: Color(0xFF0EA5E9),
     ),
     StudioTemplate(
       id: 'daily_vlog',
       title: 'Daily Vlog',
       category: 'Reels',
-      subtitle: 'Crisp Cool · Slide Right · 2.0s cuts',
+      subtitle: 'Emerald Pop · Slide Right · 2.0s cuts',
       aspectId: '9_16',
-      filterId: 'cool',
+      filterId: 'emerald',
       effectId: 'sharpen',
       transitionId: 'slideright',
       clipDurationSec: 2.0,
       minClips: 2,
       defaultText: 'A DAY IN MY LIFE',
-      colorA: Color(0xFF1D4ED8),
-      colorB: Color(0xFF0284C7),
+      colorA: Color(0xFF065F46),
+      colorB: Color(0xFF10B981),
     ),
   ];
 }

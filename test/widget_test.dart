@@ -1,7 +1,9 @@
 import 'package:dgallery/main.dart';
 import 'package:dgallery/models/gallery_models.dart';
+import 'package:dgallery/models/studio_models.dart';
 import 'package:dgallery/services/ai_agent_service.dart';
 import 'package:dgallery/services/gallery_store.dart';
+import 'package:dgallery/services/local_llm_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -132,5 +134,28 @@ void main() {
     expect(store.messages.last.text, contains('1 Two-Person'));
     expect(store.messages.last.text, contains('1 Group'));
     expect(store.messages.last.text, contains('Hyderabad (2)'));
+
+    AiAgentService.execute(store, 'Open local AI models');
+    expect(store.messages.last.actions.any((a) => a.type == 'models'), isTrue);
+  });
+
+  test('v2.0 Studio templates, blended filters, export sizes & free LLM catalog', () {
+    expect(StudioTemplate.templates.length, 12);
+    expect(StudioFilterPreset.presets.length, 18);
+    expect(StudioEffect.effects.length, 12);
+    expect(StudioTransition.transitions.length, 12);
+    expect(FreeLlmModelSpec.catalog.length, 4);
+
+    final vivid = StudioFilterPreset.byId('vivid');
+    final zero = vivid.blendedMatrix(0.0);
+    final half = vivid.blendedMatrix(0.5);
+    expect(zero[0], 1.0);
+    expect(half[0], closeTo(1.125, 0.001));
+
+    final portrait = StudioAspect.byId('9_16');
+    expect(portrait.dimensionsFor(ExportQuality.hd720), (720, 1280));
+    expect(portrait.dimensionsFor(ExportQuality.fhd1080), (1080, 1920));
+    final landscape = StudioAspect.byId('16_9');
+    expect(landscape.dimensionsFor(ExportQuality.sd480), (852, 480));
   });
 }
