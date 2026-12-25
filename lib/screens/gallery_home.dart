@@ -7,6 +7,7 @@ import '../widgets/agent_sheet.dart';
 import '../widgets/photo_detail_screen.dart';
 import '../widgets/photo_image.dart';
 import '../widgets/world_map_card.dart';
+import 'studio_tab.dart';
 
 class DGalleryHomeScreen extends StatefulWidget {
   final GalleryStore store;
@@ -213,9 +214,9 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
       case 1:
         return 'People';
       case 2:
-        return 'Places & Map';
+        return 'Studio & Templates';
       case 3:
-        return 'Explore';
+        return 'Places & Map';
       case 4:
         return 'Albums';
       default:
@@ -233,6 +234,29 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
             return 'DGallery';
         }
     }
+  }
+
+  void _openExploreSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.72,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (_, sc) => Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('Explore Categories', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            Expanded(child: _ExploreTab(store: store, onPicked: () => Navigator.pop(ctx))),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -268,7 +292,7 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                           onChanged: store.setSearch,
                           onSubmitted: (val) {
                             final q = val.trim();
-                            if (RegExp(r'\b(show|favorite|create|delete|trash|tag|how many|summarize|scan|rescan|undo)\b', caseSensitive: false).hasMatch(q)) {
+                            if (RegExp(r'\b(show|favorite|create|delete|trash|tag|how many|summarize|scan|rescan|undo|studio|template)\b', caseSensitive: false).hasMatch(q)) {
                               _searchCtrl.clear();
                               store.setSearch('');
                               setState(() => _showSearch = false);
@@ -302,19 +326,8 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                         }
                       },
                     ),
+                    IconButton(tooltip: 'Categories', icon: const Icon(Icons.tune_rounded), onPressed: _openExploreSheet),
                     IconButton(tooltip: 'Add / Capture', icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: _showImportSheet),
-                    if (store.currentTab == 0)
-                      PopupMenuButton<GallerySort>(
-                        tooltip: 'Sort',
-                        icon: const Icon(Icons.sort),
-                        onSelected: store.setSort,
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: GallerySort.newest, child: Text('Newest first')),
-                          PopupMenuItem(value: GallerySort.oldest, child: Text('Oldest first')),
-                          PopupMenuItem(value: GallerySort.duration, child: Text('Longest videos')),
-                          PopupMenuItem(value: GallerySort.title, child: Text('Name A–Z')),
-                        ],
-                      ),
                   ],
                 ),
           body: store.permissionState == PermissionState.denied && store.items.isEmpty
@@ -328,8 +341,8 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                   children: [
                     _LibraryTab(store: store, onOpenMedia: _openMedia, onShowImport: _showImportSheet, onDeletePermanent: _confirmDeleteTrashFromDevice),
                     _PeopleTab(store: store, onAddPerson: () => _showAddOrRenamePersonDialog(), onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p)),
+                    StudioTab(store: store),
                     _PlacesTab(store: store),
-                    _ExploreTab(store: store),
                     _AlbumsTab(store: store, onCreateAlbum: () => _showCreateAlbumDialog(), onSnack: _snack),
                   ],
                 ),
@@ -340,8 +353,8 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
             destinations: const [
               NavigationDestination(icon: Icon(Icons.photo_library_outlined), selectedIcon: Icon(Icons.photo_library), label: 'Library'),
               NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'People'),
+              NavigationDestination(icon: Icon(Icons.movie_creation_outlined), selectedIcon: Icon(Icons.movie_creation), label: 'Studio'),
               NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Places'),
-              NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: 'Explore'),
               NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Albums'),
             ],
           ),
@@ -998,7 +1011,13 @@ class _PlacesTab extends StatelessWidget {
 // =========================================================================
 class _ExploreTab extends StatelessWidget {
   final GalleryStore store;
-  const _ExploreTab({required this.store});
+  final VoidCallback? onPicked;
+  const _ExploreTab({required this.store, this.onPicked});
+
+  void _pick(ActiveFilter f) {
+    store.applyFilter(f);
+    onPicked?.call();
+  }
 
   Map<String, int> _count(List<GalleryMedia> list, Iterable<String> Function(GalleryMedia) fn) {
     final map = <String, int>{};
@@ -1033,7 +1052,7 @@ class _ExploreTab extends StatelessWidget {
     final smile = store.itemsForPeopleGroup(PeopleGroupFilter.smiling).length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 36),
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 18),
@@ -1046,10 +1065,10 @@ class _ExploreTab extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  ActionChip(label: Text('Single · $solo'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.single))),
-                  ActionChip(label: Text('Two-Person · $duo'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.twoPeople))),
-                  ActionChip(label: Text('Group (3+) · $grp'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.group))),
-                  ActionChip(label: Text('Smiling · $smile'), onPressed: () => store.applyFilter(const ActiveFilter(peopleGroup: PeopleGroupFilter.smiling))),
+                  ActionChip(label: Text('Single · $solo'), onPressed: () => _pick(const ActiveFilter(peopleGroup: PeopleGroupFilter.single))),
+                  ActionChip(label: Text('Two-Person · $duo'), onPressed: () => _pick(const ActiveFilter(peopleGroup: PeopleGroupFilter.twoPeople))),
+                  ActionChip(label: Text('Group (3+) · $grp'), onPressed: () => _pick(const ActiveFilter(peopleGroup: PeopleGroupFilter.group))),
+                  ActionChip(label: Text('Smiling · $smile'), onPressed: () => _pick(const ActiveFilter(peopleGroup: PeopleGroupFilter.smiling))),
                 ],
               ),
             ],
@@ -1059,14 +1078,14 @@ class _ExploreTab extends StatelessWidget {
           _ChipSection(
             title: 'Places',
             counts: {for (final c in cities) c.city: c.count},
-            onTap: (k) => store.applyFilter(ActiveFilter(city: k)),
+            onTap: (k) => _pick(ActiveFilter(city: k)),
           ),
-        _ChipSection(title: 'Categories', counts: categories, onTap: (k) => store.applyFilter(ActiveFilter(category: k))),
-        _ChipSection(title: 'Time of Day', counts: times, onTap: (k) => store.applyFilter(ActiveFilter(timeOfDay: k))),
-        _ChipSection(title: 'Seasons', counts: seasons, onTap: (k) => store.applyFilter(ActiveFilter(season: k))),
-        _ChipSection(title: 'Years', counts: years, onTap: (k) => store.applyFilter(ActiveFilter(year: k))),
-        _ChipSection(title: 'Orientation', counts: orientations, onTap: (k) => store.applyFilter(ActiveFilter(orientation: k))),
-        if (tags.isNotEmpty) _ChipSection(title: 'Your Custom Tags', counts: tags, prefix: '#', onTap: (k) => store.applyFilter(ActiveFilter(tag: k))),
+        _ChipSection(title: 'Categories', counts: categories, onTap: (k) => _pick(ActiveFilter(category: k))),
+        _ChipSection(title: 'Time of Day', counts: times, onTap: (k) => _pick(ActiveFilter(timeOfDay: k))),
+        _ChipSection(title: 'Seasons', counts: seasons, onTap: (k) => _pick(ActiveFilter(season: k))),
+        _ChipSection(title: 'Years', counts: years, onTap: (k) => _pick(ActiveFilter(year: k))),
+        _ChipSection(title: 'Orientation', counts: orientations, onTap: (k) => _pick(ActiveFilter(orientation: k))),
+        if (tags.isNotEmpty) _ChipSection(title: 'Your Custom Tags', counts: tags, prefix: '#', onTap: (k) => _pick(ActiveFilter(tag: k))),
       ],
     );
   }

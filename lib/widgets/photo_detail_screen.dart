@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/gallery_models.dart';
+import '../models/studio_models.dart';
+import '../screens/photo_editor_screen.dart';
+import '../screens/video_editor_screen.dart';
 import '../services/gallery_store.dart';
 import 'photo_image.dart';
 
@@ -392,6 +395,41 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   _BarBtn(
+                    icon: Icons.tune_rounded,
+                    color: const Color(0xFF14B8A6),
+                    label: 'Edit',
+                    onTap: () {
+                      if (media.isVideo) {
+                        final dur = media.durationSeconds > 0 ? media.durationSeconds.toDouble() : 3.0;
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => VideoEditorScreen(
+                              store: widget.store,
+                              initialClips: [
+                                TimelineClip(
+                                  id: 'clip_${DateTime.now().microsecondsSinceEpoch}',
+                                  media: media,
+                                  startSec: 0,
+                                  endSec: dur,
+                                  sourceDurationSec: dur,
+                                ),
+                              ],
+                              aspectId: 'orig',
+                            ),
+                          ),
+                        );
+                      } else {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PhotoEditorScreen(media: media, store: widget.store),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  _BarBtn(
                     icon: media.favorite ? Icons.favorite : Icons.favorite_border,
                     color: media.favorite ? const Color(0xFFFF5C7A) : Colors.white,
                     label: 'Favorite',
@@ -400,7 +438,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                   _BarBtn(
                     icon: Icons.auto_awesome,
                     color: Colors.white,
-                    label: 'Ask Agent',
+                    label: 'Agent',
                     onTap: () {
                       Navigator.pop(context);
                       widget.onAskAgent(media.place.city != null
@@ -413,15 +451,6 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     color: Colors.white,
                     label: 'Details',
                     onTap: () => _openInspectorSheet(media),
-                  ),
-                  _BarBtn(
-                    icon: media.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
-                    color: Colors.white,
-                    label: media.archived ? 'Restore' : 'Archive',
-                    onTap: () {
-                      widget.store.toggleArchive(media.id);
-                      Navigator.pop(context);
-                    },
                   ),
                   _BarBtn(
                     icon: media.trashed ? Icons.restore_from_trash : Icons.delete_outline,

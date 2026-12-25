@@ -25,8 +25,8 @@ void main() {
     expect(find.text('DGallery'), findsOneWidget);
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('People'), findsOneWidget);
+    expect(find.text('Studio'), findsOneWidget);
     expect(find.text('Places'), findsOneWidget);
-    expect(find.text('Explore'), findsOneWidget);
     expect(find.text('Albums'), findsOneWidget);
     expect(find.text('Ask Agent'), findsOneWidget);
   });

@@ -452,14 +452,14 @@ class AiAgentService {
       store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **People**.'));
       return;
     }
-    if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?(places|map)\b').hasMatch(q)) {
+    if (RegExp(r'\b(open studio|open templates?|edit video|edit photo|make a reel|video editor|photo editor)\b').hasMatch(q)) {
       store.setTab(2);
-      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **Places & Map**.'));
+      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **Studio & Templates** — cut videos, add effects/transitions, or edit photos!'));
       return;
     }
-    if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?(explore|categories|time)\b').hasMatch(q)) {
+    if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?(places|map)\b').hasMatch(q)) {
       store.setTab(3);
-      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **Explore**.'));
+      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **Places & Map**.'));
       return;
     }
     if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?albums?\b').hasMatch(q)) {
