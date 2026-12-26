@@ -725,23 +725,39 @@ class _PeopleTab extends StatelessWidget {
                     Expanded(
                       child: Text(
                         store.isAnalyzingFaces
-                            ? 'Detecting faces… ${store.faceDone} / ${store.faceTotal}'
-                            : 'Auto Face Detection ($scannedImages / $totalImages scanned)',
+                            ? 'Scanning faces… ${store.faceDone} / ${store.faceTotal}'
+                            : 'Accurate Face Detection ($scannedImages / $totalImages)',
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                       ),
                     ),
-                    FilledButton.tonal(
-                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: store.isAnalyzingFaces ? null : () => store.analyzeAllFaces(force: true),
-                      child: const Text('Scan', style: TextStyle(fontSize: 12)),
-                    ),
+                    if (store.isAnalyzingFaces)
+                      TextButton(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: store.stopFaceAnalysis,
+                        child: const Text('Stop', style: TextStyle(fontSize: 12)),
+                      )
+                    else
+                      FilledButton.tonal(
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () => store.analyzeAllFaces(force: scannedImages >= totalImages && totalImages > 0),
+                        child: Text(scannedImages < totalImages ? 'Scan All' : 'Rescan', style: const TextStyle(fontSize: 12)),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'On-device ML Kit automatically separates Single, Two-Person, Group, and Smiling photos offline.',
+                  'Multi-pass ML Kit Accurate mode (1280px → Full Res → EXIF-fixed) separates Single, Two-Person, Group, and Smiling photos offline.',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
+                if (store.faceFailedCount > 0) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Skipped ${store.faceFailedCount} unreadable photo(s)${store.lastFaceError != null ? ': ${store.lastFaceError}' : ''} — will retry automatically next scan.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: scheme.error),
+                  ),
+                ],
                 if (store.isAnalyzingFaces && store.faceTotal > 0) ...[
                   const SizedBox(height: 8),
                   ClipRRect(

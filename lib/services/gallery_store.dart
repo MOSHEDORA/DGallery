@@ -43,8 +43,8 @@ class CitySummary {
 
 class GalleryStore extends ChangeNotifier {
   static const _storageKey = 'dgallery_device_overlays_v2';
-  static const _maxAssetsPerAlbum = 250;
-  static const _maxAutoAnalyzeBatch = 160;
+  static const _faceEngineVersion = 2;
+  static const _maxAssetsPerAlbum = 400;
 
   PermissionState permissionState = PermissionState.loading;
   bool isScanning = false;
@@ -54,12 +54,15 @@ class GalleryStore extends ChangeNotifier {
   bool isAnalyzingFaces = false;
   int faceDone = 0;
   int faceTotal = 0;
+  int faceFailedCount = 0;
+  String? lastFaceError;
 
   bool isResolvingLocations = false;
   int locDone = 0;
   int locTotal = 0;
 
   bool _analysisCancelRequested = false;
+  bool _stopFacesRequested = false;
 
   final MediaIntelligenceService _intelligence = MediaIntelligenceService();
   final LocalLlmService llm = LocalLlmService();
@@ -140,6 +143,7 @@ class GalleryStore extends ChangeNotifier {
       if (!v.isDefault) cleaned[k] = v.toJson();
     });
     return jsonEncode({
+      'faceEngineVersion': _faceEngineVersion,
       'people': people.map((p) => p.toJson()).toList(),
       'albums': albums.map((a) => a.toJson()).toList(),
       'overlays': cleaned,
@@ -149,6 +153,7 @@ class GalleryStore extends ChangeNotifier {
 
   void _restoreOverlaysFromJson(String raw) {
     final map = jsonDecode(raw) as Map<String, dynamic>;
+    final savedFaceVer = (map['faceEngineVersion'] as num?)?.toInt() ?? 1;
     people = (map['people'] as List? ?? const [])
         .map((e) => PersonCluster.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -158,7 +163,15 @@ class GalleryStore extends ChangeNotifier {
     _overlays.clear();
     final ov = map['overlays'] as Map<String, dynamic>? ?? const {};
     ov.forEach((k, v) {
-      _overlays[k] = MediaOverlay.fromJson(v as Map<String, dynamic>);
+      final parsed = MediaOverlay.fromJson(v as Map<String, dynamic>);
+      if (savedFaceVer < _faceEngineVersion) {
+        // Re-scan photos that were previously analyzed by the old fast/silent-fail engine
+        parsed.faceScanned = false;
+        parsed.faceCount = null;
+        parsed.hasSmilingFace = false;
+        parsed.detectedFaces = [];
+      }
+      _overlays[k] = parsed;
     });
     final gc = map['geocodeCache'] as Map<String, dynamic>?;
     if (gc != null) _intelligence.loadGeocodeCache(gc);
@@ -355,12 +368,14 @@ class GalleryStore extends ChangeNotifier {
     }
 
     if (runAnalysis && items.isNotEmpty) {
-      // Run GPS location & face detection asynchronously so gallery displays instantly!
-      Future.microtask(() async {
-        await resolveAllLocations();
-        await analyzeAllFaces();
-      });
+      // Start face detection immediately in parallel so slow/offline GPS lookup never stalls it!
+      Future.microtask(() => analyzeAllFaces());
+      Future.microtask(() => resolveAllLocations());
     }
+  }
+
+  void stopFaceAnalysis() {
+    _stopFacesRequested = true;
   }
 
   /// Resolves real GPS coordinates (`latlngAsync` + EXIF fallback) & city names for unscanned items.
@@ -371,7 +386,7 @@ class GalleryStore extends ChangeNotifier {
       if (force) return true;
       final ov = _overlays[m.id];
       return ov == null || !ov.locationChecked;
-    }).take(_maxAutoAnalyzeBatch).toList();
+    }).toList();
 
     if (targets.isEmpty) return;
 
@@ -417,7 +432,9 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Runs offline Google ML Kit Face Detection to auto-categorize Single, Two-Person, Group, Smiling & No-People photos.
+  /// Runs multi-pass offline Google ML Kit Accurate Face Detection across ALL photos
+  /// to auto-categorize Single, Two-Person, Group, Smiling & No-People photos.
+  /// Errors are tracked honestly and never poisoned into cached `0 faces`.
   Future<void> analyzeAllFaces({bool force = false}) async {
     if (isAnalyzingFaces) return;
     final targets = items.where((m) {
@@ -425,22 +442,29 @@ class GalleryStore extends ChangeNotifier {
       if (force) return true;
       final ov = _overlays[m.id];
       return ov == null || !ov.faceScanned;
-    }).take(_maxAutoAnalyzeBatch).toList();
+    }).toList();
 
     if (targets.isEmpty) return;
 
+    _stopFacesRequested = false;
     isAnalyzingFaces = true;
     faceDone = 0;
     faceTotal = targets.length;
+    faceFailedCount = 0;
+    lastFaceError = null;
     notifyListeners();
 
     var dirty = false;
     for (final m in targets) {
-      if (_analysisCancelRequested) break;
+      if (_analysisCancelRequested || _stopFacesRequested) break;
       final result = await _intelligence.detectFaces(m);
-      final ov = _overlayFor(m.id);
-      ov.faceScanned = true;
-      if (result != null) {
+      if (result.failed) {
+        // Never mark failed photos as `faceScanned = true, faceCount = 0`!
+        faceFailedCount++;
+        lastFaceError = result.errorMessage;
+      } else {
+        final ov = _overlayFor(m.id);
+        ov.faceScanned = true;
         m.faceCount = result.faceCount;
         m.hasSmilingFace = result.hasSmilingFace;
         m.detectedFaces = result.boxes;
@@ -449,14 +473,11 @@ class GalleryStore extends ChangeNotifier {
         ov.hasSmilingFace = result.hasSmilingFace;
         ov.detectedFaces = result.boxes;
         dirty = true;
-      } else {
-        m.faceCount = 0;
-        ov.faceCount = 0;
       }
       faceDone++;
-      if (faceDone % 4 == 0 || faceDone == faceTotal) {
+      if (faceDone % 3 == 0 || faceDone == faceTotal) {
         notifyListeners();
-        if (dirty) {
+        if (dirty && (faceDone % 6 == 0 || faceDone == faceTotal)) {
           await _persist();
           dirty = false;
         }
@@ -465,6 +486,52 @@ class GalleryStore extends ChangeNotifier {
 
     if (dirty) await _persist();
     isAnalyzingFaces = false;
+    _stopFacesRequested = false;
+    notifyListeners();
+  }
+
+  /// Runs deep multi-angle (0°/90°/180°/270°) face detection on one photo.
+  Future<FaceDetectionResult> rescanSinglePhotoFaces(String mediaId, {bool deepScan = true}) async {
+    final m = mediaById(mediaId);
+    if (m == null || m.isVideo) {
+      return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
+    }
+    final result = await _intelligence.detectFaces(m, deepScan: deepScan);
+    if (!result.failed) {
+      final ov = _overlayFor(m.id);
+      ov.faceScanned = true;
+      ov.faceCount = result.faceCount;
+      ov.hasSmilingFace = result.hasSmilingFace;
+      ov.detectedFaces = result.boxes;
+
+      m.faceCount = result.faceCount;
+      m.hasSmilingFace = result.hasSmilingFace;
+      m.detectedFaces = result.boxes;
+      await _persist();
+      notifyListeners();
+    } else {
+      lastFaceError = result.errorMessage;
+      notifyListeners();
+    }
+    return result;
+  }
+
+  /// Lets users manually override a photo's Single / Two-Person / Group / No People classification.
+  void setManualFaceCount(String mediaId, int count) {
+    final m = mediaById(mediaId);
+    if (m == null || m.isVideo) return;
+    final safe = count.clamp(0, 50);
+    final ov = _overlayFor(m.id);
+    ov.faceScanned = true;
+    ov.faceCount = safe;
+    m.faceCount = safe;
+    if (safe == 0) {
+      m.hasSmilingFace = false;
+      m.detectedFaces = [];
+      ov.hasSmilingFace = false;
+      ov.detectedFaces = [];
+    }
+    _persist();
     notifyListeners();
   }
 
@@ -619,7 +686,7 @@ class GalleryStore extends ChangeNotifier {
           media.place.label = media.place.displayPlace;
         }
         final face = await _intelligence.detectFaces(media);
-        if (face != null) {
+        if (!face.failed) {
           media.faceCount = face.faceCount;
           media.hasSmilingFace = face.hasSmilingFace;
           media.detectedFaces = face.boxes;

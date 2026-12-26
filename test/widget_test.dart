@@ -158,4 +158,38 @@ void main() {
     final landscape = StudioAspect.byId('16_9');
     expect(landscape.dimensionsFor(ExportQuality.sd480), (852, 480));
   });
+
+  test('Legacy v1 face cache is invalidated on upgrade & manual override works', () async {
+    SharedPreferences.setMockInitialValues({
+      'dgallery_device_overlays_v2': '{"people":[],"albums":[],"overlays":{"p1":{"faceScanned":true,"faceCount":0}}}',
+    });
+    final store = GalleryStore();
+    await store.init(autoScan: false);
+    store.items = [
+      GalleryMedia(
+        id: 'p1',
+        title: 'Portrait',
+        kind: MediaKind.image,
+        aspectRatio: 0.75,
+        date: DateTime(2026, 12, 5),
+        timeOfDay: 'Morning',
+        season: 'Winter',
+        orientation: 'Portrait',
+        deviceAlbum: 'Camera',
+        place: MediaPlace(hasLocation: false, label: 'Camera'),
+        category: 'Camera',
+        width: 1080,
+        height: 1440,
+      ),
+    ];
+    // Re-init applies invalidated overlay cleanly (faceCount remains null -> queued for rescan)
+    await store.init(autoScan: false);
+    expect(store.mediaById('p1')?.faceCount, isNull);
+
+    // Manual override updates group classification immediately
+    store.setManualFaceCount('p1', 2);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).map((m) => m.id), ['p1']);
+    store.setManualFaceCount('p1', 1);
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.single).map((m) => m.id), ['p1']);
+  });
 }

@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:exif/exif.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -28,21 +30,35 @@ class FaceDetectionResult {
   final int faceCount;
   final bool hasSmilingFace;
   final List<DetectedFaceBox> boxes;
+  final bool failed;
+  final String? errorMessage;
 
   const FaceDetectionResult({
     required this.faceCount,
     required this.hasSmilingFace,
     required this.boxes,
+    this.failed = false,
+    this.errorMessage,
   });
+
+  const FaceDetectionResult.error(String message)
+      : faceCount = 0,
+        hasSmilingFace = false,
+        boxes = const [],
+        failed = true,
+        errorMessage = message;
 }
 
 class MediaIntelligenceService {
   FaceDetector? _faceDetectorInstance;
   FaceDetector get _faceDetector => _faceDetectorInstance ??= FaceDetector(
         options: FaceDetectorOptions(
-          performanceMode: FaceDetectorMode.fast,
+          // Accurate mode detects side profiles, tilted heads, sunglasses,
+          // low-light portraits, and smaller faces in two-person & group shots.
+          performanceMode: FaceDetectorMode.accurate,
+          enableLandmarks: true,
           enableClassification: true,
-          minFaceSize: 0.08,
+          minFaceSize: 0.03,
         ),
       );
 
@@ -117,16 +133,18 @@ class MediaIntelligenceService {
 
     if (lat == null || lng == null || !_isValidCoord(lat, lng)) return null;
 
-    // Reverse geocode with rounded ~1 km grid cache
+    // Reverse geocode with rounded ~1 km grid cache and 4s timeout so it never stalls
     final cacheKey = '${lat.toStringAsFixed(2)},${lng.toStringAsFixed(2)}';
     Map<String, String?>? place = geocodeCache[cacheKey];
     if (place == null && _geocoderAvailable) {
       try {
-        final present = await _geocoder.isPresent();
+        final present = await _geocoder.isPresent().timeout(const Duration(seconds: 3));
         if (!present) {
           _geocoderAvailable = false;
         } else {
-          final marks = await _geocoder.placemarkFromCoordinates(lat, lng);
+          final marks = await _geocoder
+              .placemarkFromCoordinates(lat, lng)
+              .timeout(const Duration(seconds: 4));
           if (marks.isNotEmpty) {
             final m = marks.first;
             final city = _firstNonEmpty([m.locality, m.subAdministrativeArea, m.administrativeArea]);
@@ -152,77 +170,208 @@ class MediaIntelligenceService {
     );
   }
 
-  /// Detects faces using on-device Google ML Kit (100% offline).
-  Future<FaceDetectionResult?> detectFaces(GalleryMedia media) async {
-    if (media.isVideo) return null;
+  /// Multi-pass offline Google ML Kit face detection engineered for Android OEM reliability:
+  /// - Pass 1: 1280px upright JPEG thumbnail (`ThumbnailOption`, aspect-preserved by Glide)
+  /// - Pass 2: Real device file (`entity.file` / `originFile`) for full-res detail & tiny faces
+  /// - Pass 3: `package:image` `bakeOrientation` + baseline JPEG re-encode (fixes HEIC/WebP/bad EXIF/OOM)
+  /// - Pass 4 (when [deepScan] is true): Tries 90°, 270°, and 180° rotations for sideways images lacking EXIF
+  ///
+  /// Errors are reported via [FaceDetectionResult.failed] instead of silently becoming 0 faces!
+  Future<FaceDetectionResult> detectFaces(
+    GalleryMedia media, {
+    bool deepScan = false,
+  }) async {
+    if (media.isVideo) {
+      return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
+    }
 
-    File? tempFile;
+    final tmpDir = await getTemporaryDirectory();
+    final createdTemps = <File>[];
+    String? lastErr;
+    var anyPassSucceeded = false;
+
     try {
-      String? pathToAnalyze;
-      int imgW = media.width;
-      int imgH = media.height;
+      Future<FaceDetectionResult?> runOnPath(String path, {int fallbackW = 1, int fallbackH = 1}) async {
+        try {
+          final input = InputImage.fromFilePath(path);
+          final faces = await _faceDetector.processImage(input);
+          anyPassSucceeded = true;
 
-      if (media.assetEntity != null) {
-        // Prefer a reasonably sized JPEG thumbnail so ML Kit runs super fast & respects EXIF rotation!
-        final bytes = await media.assetEntity!.thumbnailDataWithSize(
-          const ThumbnailSize(720, 720),
-          quality: 88,
-        );
-        if (bytes != null && bytes.isNotEmpty) {
-          final tmpDir = await getTemporaryDirectory();
-          tempFile = File('${tmpDir.path}/dgallery_face_${media.id.hashCode}.jpg');
-          await tempFile.writeAsBytes(bytes, flush: true);
-          pathToAnalyze = tempFile.path;
-          final dims = _readJpegSize(bytes);
-          if (dims != null) {
-            imgW = dims.$1;
-            imgH = dims.$2;
+          int imgW = fallbackW;
+          int imgH = fallbackH;
+          try {
+            final dims = await _readImageDimensions(File(path));
+            if (dims != null) {
+              imgW = dims.$1;
+              imgH = dims.$2;
+            }
+          } catch (_) {}
+
+          return _facesToResult(faces, imgW, imgH);
+        } catch (e) {
+          lastErr = e.toString();
+          // Reset detector instance in case native handle got into a bad state
+          _resetDetector();
+          return null;
+        }
+      }
+
+      File makeTempFile(String suffix) {
+        final f = File('${tmpDir.path}/dgallery_face_${DateTime.now().microsecondsSinceEpoch}_$suffix.jpg');
+        createdTemps.add(f);
+        return f;
+      }
+
+      final entity = media.assetEntity;
+
+      // Pass 1: Crisp 1280px JPEG thumbnail from photo_manager (EXIF uprighted by Glide)
+      if (entity != null) {
+        try {
+          final bytes = await entity.thumbnailDataWithOption(
+            const ThumbnailOption(
+              size: ThumbnailSize(1280, 1280),
+              format: ThumbnailFormat.jpeg,
+              quality: 92,
+            ),
+          );
+          if (bytes != null && bytes.isNotEmpty) {
+            final tf = makeTempFile('p1');
+            await tf.writeAsBytes(bytes, flush: true);
+            final dims = _readJpegSize(bytes);
+            final res = await runOnPath(
+              tf.path,
+              fallbackW: dims?.$1 ?? media.width,
+              fallbackH: dims?.$2 ?? media.height,
+            );
+            if (res != null && res.faceCount > 0) return res;
           }
-        } else {
-          final f = await media.assetEntity!.file;
-          pathToAnalyze = f?.path;
+        } catch (e) {
+          lastErr = e.toString();
+        }
+      }
+
+      // Resolve real file path for Pass 2 & Pass 3
+      File? realFile;
+      if (entity != null) {
+        try {
+          realFile = await entity.file;
+          if (realFile == null || !await realFile.exists()) {
+            realFile = await entity.originFile;
+          }
+        } catch (e) {
+          lastErr ??= e.toString();
         }
       } else if (media.localFilePath != null) {
-        pathToAnalyze = media.localFilePath;
+        final candidate = File(media.localFilePath!);
+        if (await candidate.exists()) realFile = candidate;
       }
 
-      if (pathToAnalyze == null) return null;
-
-      final input = InputImage.fromFilePath(pathToAnalyze);
-      final faces = await _faceDetector.processImage(input);
-
-      final safeW = imgW > 0 ? imgW.toDouble() : 1.0;
-      final safeH = imgH > 0 ? imgH.toDouble() : 1.0;
-      var smiling = false;
-      final boxes = <DetectedFaceBox>[];
-
-      for (final f in faces) {
-        final rect = f.boundingBox;
-        final isSmile = (f.smilingProbability ?? 0.0) >= 0.65;
-        if (isSmile) smiling = true;
-        boxes.add(DetectedFaceBox(
-          x: (rect.left / safeW).clamp(0.0, 1.0),
-          y: (rect.top / safeH).clamp(0.0, 1.0),
-          w: (rect.width / safeW).clamp(0.02, 1.0),
-          h: (rect.height / safeH).clamp(0.02, 1.0),
-          smiling: isSmile,
-        ));
+      // Pass 2: Full-resolution real file directly via ML Kit (handles small/distant/group faces)
+      if (realFile != null && await realFile.exists()) {
+        final res = await runOnPath(
+          realFile.path,
+          fallbackW: media.width,
+          fallbackH: media.height,
+        );
+        if (res != null && res.faceCount > 0) return res;
       }
 
-      return FaceDetectionResult(
-        faceCount: faces.length,
-        hasSmilingFace: smiling,
-        boxes: boxes,
-      );
-    } catch (_) {
-      return null;
-    } finally {
-      if (tempFile != null) {
+      // Pass 3: Decode, bake EXIF orientation, resize <= 1440px, save clean baseline JPEG
+      if (realFile != null && await realFile.exists()) {
         try {
-          if (await tempFile.exists()) await tempFile.delete();
+          final len = await realFile.length();
+          if (len > 0 && len < 25 * 1024 * 1024) {
+            final rawBytes = await realFile.readAsBytes();
+            final decoded = img.decodeImage(rawBytes);
+            if (decoded != null) {
+              var upright = img.bakeOrientation(decoded);
+              final longest = upright.width > upright.height ? upright.width : upright.height;
+              if (longest > 1440) {
+                upright = upright.width >= upright.height
+                    ? img.copyResize(upright, width: 1440)
+                    : img.copyResize(upright, height: 1440);
+              }
+              final cleanJpg = Uint8List.fromList(img.encodeJpg(upright, quality: 92));
+              final tf = makeTempFile('p3');
+              await tf.writeAsBytes(cleanJpg, flush: true);
+              final res = await runOnPath(
+                tf.path,
+                fallbackW: upright.width,
+                fallbackH: upright.height,
+              );
+              if (res != null && res.faceCount > 0) return res;
+
+              // Pass 4: Deep rotation retries (only on explicit Deep Scan for sideways shots lacking EXIF)
+              if (deepScan) {
+                for (final angle in const [90, 270, 180]) {
+                  final rotated = img.copyRotate(upright, angle: angle);
+                  final rotBytes = Uint8List.fromList(img.encodeJpg(rotated, quality: 90));
+                  final rtf = makeTempFile('rot$angle');
+                  await rtf.writeAsBytes(rotBytes, flush: true);
+                  final rotRes = await runOnPath(
+                    rtf.path,
+                    fallbackW: rotated.width,
+                    fallbackH: rotated.height,
+                  );
+                  if (rotRes != null && rotRes.faceCount > 0) {
+                    return rotRes;
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {
+          lastErr ??= e.toString();
+        }
+      }
+
+      if (anyPassSucceeded) {
+        return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
+      }
+      return FaceDetectionResult.error(lastErr ?? 'Could not read image for face detection');
+    } catch (e) {
+      return FaceDetectionResult.error(e.toString());
+    } finally {
+      for (final f in createdTemps) {
+        try {
+          if (await f.exists()) await f.delete();
         } catch (_) {}
       }
     }
+  }
+
+  FaceDetectionResult _facesToResult(List<Face> faces, int imgW, int imgH) {
+    final safeW = imgW > 0 ? imgW.toDouble() : 1.0;
+    final safeH = imgH > 0 ? imgH.toDouble() : 1.0;
+    var smiling = false;
+    final boxes = <DetectedFaceBox>[];
+
+    for (final f in faces) {
+      final rect = f.boundingBox;
+      final isSmile = (f.smilingProbability ?? 0.0) >= 0.50;
+      if (isSmile) smiling = true;
+      boxes.add(DetectedFaceBox(
+        x: (rect.left / safeW).clamp(0.0, 1.0),
+        y: (rect.top / safeH).clamp(0.0, 1.0),
+        w: (rect.width / safeW).clamp(0.02, 1.0),
+        h: (rect.height / safeH).clamp(0.02, 1.0),
+        smiling: isSmile,
+      ));
+    }
+
+    return FaceDetectionResult(
+      faceCount: faces.length,
+      hasSmilingFace: smiling,
+      boxes: boxes,
+    );
+  }
+
+  void _resetDetector() {
+    final old = _faceDetectorInstance;
+    _faceDetectorInstance = null;
+    try {
+      old?.close();
+    } catch (_) {}
   }
 
   bool _isValidCoord(double? lat, double? lng) {
@@ -236,6 +385,29 @@ class MediaIntelligenceService {
       if (c != null && c.trim().isNotEmpty) return c.trim();
     }
     return null;
+  }
+
+  Future<(int, int)?> _readImageDimensions(File file) async {
+    final len = await file.length();
+    final maxRead = len < 131072 ? len : 131072;
+    final raf = await file.open();
+    try {
+      final bytes = await raf.read(maxRead);
+      final dims = _readJpegSize(bytes);
+      if (dims == null) return null;
+      // Check EXIF orientation 5..8 (swapped width/height after rotation)
+      try {
+        final tags = await readExifFromBytes(bytes);
+        final orient = tags['Image Orientation']?.values.toList().firstOrNull;
+        final orientInt = orient is int ? orient : int.tryParse('$orient');
+        if (orientInt != null && orientInt >= 5 && orientInt <= 8) {
+          return (dims.$2, dims.$1);
+        }
+      } catch (_) {}
+      return dims;
+    } finally {
+      await raf.close();
+    }
   }
 
   Future<(double, double)?> _readGpsFromExifFile(File file) async {
@@ -275,8 +447,9 @@ class MediaIntelligenceService {
     return negative ? -val : val;
   }
 
-  /// Fast JPEG SOF header parser so we get exact thumbnail dimensions with zero decode overhead.
+  /// Fast JPEG SOF header parser so we get exact dimensions with zero decode overhead.
   (int, int)? _readJpegSize(List<int> bytes) {
+    if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
     var i = 2;
     while (i + 9 < bytes.length) {
       if (bytes[i] != 0xFF) {
@@ -297,6 +470,6 @@ class MediaIntelligenceService {
   }
 
   void dispose() {
-    _faceDetectorInstance?.close();
+    _resetDetector();
   }
 }
