@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/gallery_models.dart';
 import '../services/gallery_store.dart';
 import '../widgets/agent_sheet.dart';
+import '../widgets/background_scan_sheet.dart';
 import '../widgets/photo_detail_screen.dart';
 import '../widgets/photo_image.dart';
 import '../widgets/world_map_card.dart';
@@ -18,14 +19,28 @@ class DGalleryHomeScreen extends StatefulWidget {
   State<DGalleryHomeScreen> createState() => _DGalleryHomeScreenState();
 }
 
-class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
+class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
   bool _showSearch = false;
 
   GalleryStore get store => widget.store;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      store.reloadBackgroundProgress();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -795,6 +810,53 @@ class _PeopleTab extends StatelessWidget {
                     child: LinearProgressIndicator(value: store.faceDone / store.faceTotal, minHeight: 5),
                   ),
                 ],
+                const SizedBox(height: 10),
+                Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                const SizedBox(height: 6),
+                AnimatedBuilder(
+                  animation: store.bgScan,
+                  builder: (context, _) {
+                    final bg = store.bgScan;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => BackgroundScanSheet.show(context, bg),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              bg.enabled ? Icons.battery_saver_rounded : Icons.bedtime_off_outlined,
+                              size: 16,
+                              color: bg.enabled ? const Color(0xFF14B8A6) : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    bg.formattedStatus,
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                                  ),
+                                  if (bg.lastSummary != null)
+                                    Text(
+                                      bg.lastSummary!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Text('Configure', style: TextStyle(fontSize: 11.5, color: scheme.primary, fontWeight: FontWeight.w600)),
+                            const SizedBox(width: 2),
+                            Icon(Icons.chevron_right, size: 16, color: scheme.primary),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),

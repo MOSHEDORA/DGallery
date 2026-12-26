@@ -7,6 +7,7 @@ import 'package:photo_manager/photo_manager.dart' hide PermissionState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/gallery_models.dart';
+import 'background_scan_service.dart';
 import 'local_llm_service.dart';
 import 'media_intelligence_service.dart';
 
@@ -42,8 +43,8 @@ class CitySummary {
 }
 
 class GalleryStore extends ChangeNotifier {
-  static const _storageKey = 'dgallery_device_overlays_v2';
-  static const _faceEngineVersion = 4;
+  static const storageKey = 'dgallery_device_overlays_v2';
+  static const faceEngineVersion = 4;
   static const _maxAssetsPerAlbum = 400;
 
   PermissionState permissionState = PermissionState.loading;
@@ -66,6 +67,7 @@ class GalleryStore extends ChangeNotifier {
 
   final MediaIntelligenceService _intelligence = MediaIntelligenceService();
   final LocalLlmService llm = LocalLlmService();
+  final BackgroundScanService bgScan = BackgroundScanService();
 
   List<GalleryMedia> items = [];
   List<PersonCluster> people = [];
@@ -110,6 +112,7 @@ class GalleryStore extends ChangeNotifier {
   Future<void> init({bool autoScan = true}) async {
     await _loadOverlays();
     unawaited(llm.init());
+    unawaited(bgScan.initialize());
     if (messages.isEmpty) seedWelcomeMessage();
     if (autoScan) {
       await scanDeviceMedia(requestPermission: true);
@@ -119,18 +122,32 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Refreshes overlays & background-scan status from SharedPreferences after the
+  /// headless Android WorkManager worker runs while the app was closed.
+  Future<void> reloadBackgroundProgress() async {
+    await _loadOverlays(reloadPrefs: true);
+    await bgScan.reloadStatus();
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _analysisCancelRequested = true;
     _intelligence.dispose();
     llm.dispose();
+    bgScan.dispose();
     super.dispose();
   }
 
-  Future<void> _loadOverlays() async {
+  Future<void> _loadOverlays({bool reloadPrefs = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_storageKey);
+      if (reloadPrefs) {
+        try {
+          await prefs.reload();
+        } catch (_) {}
+      }
+      final raw = prefs.getString(storageKey);
       if (raw != null && raw.isNotEmpty) {
         _restoreOverlaysFromJson(raw);
       }
@@ -143,7 +160,7 @@ class GalleryStore extends ChangeNotifier {
       if (!v.isDefault) cleaned[k] = v.toJson();
     });
     return jsonEncode({
-      'faceEngineVersion': _faceEngineVersion,
+      'faceEngineVersion': faceEngineVersion,
       'people': people.map((p) => p.toJson()).toList(),
       'albums': albums.map((a) => a.toJson()).toList(),
       'overlays': cleaned,
@@ -164,7 +181,7 @@ class GalleryStore extends ChangeNotifier {
     final ov = map['overlays'] as Map<String, dynamic>? ?? const {};
     ov.forEach((k, v) {
       final parsed = MediaOverlay.fromJson(v as Map<String, dynamic>);
-      if (savedFaceVer < _faceEngineVersion) {
+      if (savedFaceVer < faceEngineVersion) {
         // Re-scan photos that were previously analyzed by the old fast/silent-fail engine
         parsed.faceScanned = false;
         parsed.faceCount = null;
@@ -218,7 +235,7 @@ class GalleryStore extends ChangeNotifier {
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, _serializeOverlays());
+      await prefs.setString(storageKey, _serializeOverlays());
     } catch (_) {}
   }
 

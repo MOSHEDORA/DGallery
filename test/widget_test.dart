@@ -270,4 +270,46 @@ void main() {
     final tod = PeopleSubcategorizer.byDate(twoItems, DateBucketMode.timeOfDay);
     expect(tod.map((b) => b.label), ['Golden Hour', 'Night']);
   });
+
+  test('BackgroundScanService persists low-battery settings & store reloads background progress', () async {
+    final store = GalleryStore();
+    await store.init(autoScan: false);
+    store.items = [
+      GalleryMedia(
+        id: 'bg1',
+        title: 'Sunset Walk',
+        kind: MediaKind.image,
+        aspectRatio: 0.75,
+        date: DateTime(2026, 12, 20),
+        timeOfDay: 'Golden Hour',
+        season: 'Winter',
+        orientation: 'Portrait',
+        deviceAlbum: 'Camera',
+        place: MediaPlace(hasLocation: false, label: 'Camera'),
+        category: 'Camera',
+        width: 1080,
+        height: 1440,
+      ),
+    ];
+
+    await store.bgScan.updateSettings(
+      enabled: true,
+      onlyWhileCharging: true,
+      onlyWhenIdle: true,
+      intervalHours: 12,
+      batchSize: 25,
+    );
+    expect(store.bgScan.formattedStatus, 'Background: Every 12h · 25/run · Charging only · Idle only');
+
+    // Simulate the headless WorkManager worker saving a scanned photo into SharedPreferences
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      GalleryStore.storageKey,
+      '{"faceEngineVersion":${GalleryStore.faceEngineVersion},"people":[],"albums":[],"overlays":{"bg1":{"faceScanned":true,"faceCount":2,"hasSmilingFace":true,"locationChecked":true,"city":"Bengaluru","country":"India","lat":12.97,"lng":77.59}}}',
+    );
+    await store.reloadBackgroundProgress();
+    expect(store.mediaById('bg1')?.faceCount, 2);
+    expect(store.mediaById('bg1')?.place.city, 'Bengaluru');
+    expect(store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).map((m) => m.id), ['bg1']);
+  });
 }

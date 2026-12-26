@@ -23,6 +23,8 @@
 -keep class com.baseflow.geocoding.** { *; }
 -keep class com.github.dart_lang.jni.** { *; }
 -keep class com.fluttercandies.photo_manager.** { *; }
+-keep class androidx.work.** { *; }
+-keep class dev.fluttercommunity.workmanager.** { *; }
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
