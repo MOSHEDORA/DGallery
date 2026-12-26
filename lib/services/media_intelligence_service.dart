@@ -224,14 +224,14 @@ class MediaIntelligenceService {
 
       final entity = media.assetEntity;
 
-      // Pass 1: Crisp 1280px JPEG thumbnail from photo_manager (EXIF uprighted by Glide)
+      // Pass 1: Fast crisp 960px JPEG thumbnail from photo_manager (EXIF uprighted by Glide)
       if (entity != null) {
         try {
           final bytes = await entity.thumbnailDataWithOption(
             const ThumbnailOption(
-              size: ThumbnailSize(1280, 1280),
+              size: ThumbnailSize(960, 960),
               format: ThumbnailFormat.jpeg,
-              quality: 92,
+              quality: 90,
             ),
           );
           if (bytes != null && bytes.isNotEmpty) {
@@ -276,8 +276,8 @@ class MediaIntelligenceService {
         if (res != null && res.faceCount > 0) return res;
       }
 
-      // Pass 3: Decode, bake EXIF orientation, resize <= 1440px, save clean baseline JPEG
-      if (realFile != null && await realFile.exists()) {
+      // Pass 3: Pure-Dart decode + bakeOrientation (only when native passes failed or during explicit Deep Scan)
+      if ((!anyPassSucceeded || deepScan) && realFile != null && await realFile.exists()) {
         try {
           final len = await realFile.length();
           if (len > 0 && len < 25 * 1024 * 1024) {

@@ -1,0 +1,33 @@
+# Preserve Google ML Kit Vision & Face Detection classes (prevents release-only
+# NullPointerException: Object.getClass() on null object reference)
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_face.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-keep class com.google.android.gms.vision.** { *; }
+-keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.gms.dynamite.** { *; }
+-keep class com.google.android.odml.** { *; }
+-keep class com.google_mlkit_face_detection.** { *; }
+-keep class com.google_mlkit_commons.** { *; }
+-keepclassmembers class * {
+    @com.google.mlkit.** <methods>;
+    @com.google.android.gms.common.annotation.KeepName <methods>;
+    @com.google.android.gms.common.annotation.KeepName <fields>;
+}
+
+# Preserve Flutter plugins using reflection / JNI
+-keep class com.antonkarpenko.** { *; }
+-keep class com.arthenica.** { *; }
+-keep class com.bumptech.glide.** { *; }
+-keep class com.baseflow.geocoding.** { *; }
+-keep class com.github.dart_lang.jni.** { *; }
+-keep class com.fluttercandies.photo_manager.** { *; }
+
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
+
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.odml.**
+-dontwarn com.google.firebase.**
+-dontwarn javax.annotation.**

@@ -43,7 +43,7 @@ class CitySummary {
 
 class GalleryStore extends ChangeNotifier {
   static const _storageKey = 'dgallery_device_overlays_v2';
-  static const _faceEngineVersion = 2;
+  static const _faceEngineVersion = 3;
   static const _maxAssetsPerAlbum = 400;
 
   PermissionState permissionState = PermissionState.loading;

@@ -31,25 +31,21 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build universal & arm64 release APKs
+      - name: Clean Gradle cache and build arm64 release APK
         run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk DGallery-universal.apk
+          flutter clean
+          flutter pub get
           flutter build apk --release --split-per-abi
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk DGallery-arm64-v8a.apk
 
-      - name: Upload APK artifacts
+      - name: Upload arm64 APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DGallery-APKs
-          path: |
-            DGallery-universal.apk
-            DGallery-arm64-v8a.apk
+          name: DGallery-arm64-APK
+          path: DGallery-arm64-v8a.apk
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (arm64-v8a)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            DGallery-universal.apk
-            DGallery-arm64-v8a.apk
+          files: DGallery-arm64-v8a.apk

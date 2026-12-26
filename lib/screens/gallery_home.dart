@@ -746,16 +746,39 @@ class _PeopleTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Multi-pass ML Kit Accurate mode (1280px → Full Res → EXIF-fixed) separates Single, Two-Person, Group, and Smiling photos offline.',
+                  'On-device ML Kit Accurate mode (960px → Full Res) separates Single, Two-Person, Group, and Smiling photos offline.',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 if (store.faceFailedCount > 0) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    'Skipped ${store.faceFailedCount} unreadable photo(s)${store.lastFaceError != null ? ': ${store.lastFaceError}' : ''} — will retry automatically next scan.',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: scheme.error),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      showDialog<void>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Face Detection Error Details'),
+                          content: SingleChildScrollView(
+                            child: SelectableText(
+                              store.lastFaceError ?? 'Unknown error',
+                              style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+                            ),
+                          ),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                          ],
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(
+                        'Skipped ${store.faceFailedCount} photo(s) (tap for details)${store.lastFaceError != null ? ': ${store.lastFaceError}' : ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: scheme.error, decoration: TextDecoration.underline),
+                      ),
+                    ),
                   ),
                 ],
                 if (store.isAnalyzingFaces && store.faceTotal > 0) ...[
