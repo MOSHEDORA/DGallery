@@ -48,6 +48,7 @@ class _ParsedEntities {
 
 class AiAgentService {
   static const List<String> suggestedPrompts = [
+    'Group by person',
     'Show single photos',
     'Show two person photos',
     'Show group photos',
@@ -267,13 +268,23 @@ class AiAgentService {
       return;
     }
 
-    // 2. Scan faces / Scan locations / Rescan device
+    // 2. Group by person / Scan faces / Scan locations / Rescan device
+    if (RegExp(r'\b(group|categorize|categorise|cluster|sort|organize|organise)\s+(?:all\s+|my\s+)?(?:by\s+)?(person|persons|people|faces?)\b').hasMatch(q)) {
+      store.autoGroupByPerson(force: false);
+      store.addMessage(AgentMessage(
+        id: _uid(),
+        isUser: false,
+        text: 'Grouping your photos & videos **by person** using offline **MobileFaceNet** face embeddings…\n\nOnce grouped, you can rename **Person 1** → *Mom*, merge duplicates, or tap any person to browse by **Together With**, **Places**, or **Dates**.',
+        actions: const [AgentActionChip(label: 'Open People', type: 'tab', payload: 1)],
+      ));
+      return;
+    }
     if (RegExp(r'\bscan\s+(faces?|people)\b').hasMatch(q)) {
       store.analyzeAllFaces(force: true);
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
-        text: 'Running on-device **ML Kit face detection** to categorize Single, Two-Person, Group, and Smiling photos…',
+        text: 'Running on-device **ML Kit face detection** + **MobileFaceNet person clustering** to categorize Single, Two-Person, Group, Smiling, and individual People…',
         actions: const [AgentActionChip(label: 'Open People', type: 'tab', payload: 1)],
       ));
       return;

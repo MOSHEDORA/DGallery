@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/gallery_models.dart';
 import 'background_scan_service.dart';
+import 'face_recognition_service.dart';
 import 'local_llm_service.dart';
 import 'media_intelligence_service.dart';
 
@@ -58,14 +59,23 @@ class GalleryStore extends ChangeNotifier {
   int faceFailedCount = 0;
   String? lastFaceError;
 
+  // Live person identity clustering progress
+  bool isClusteringPeople = false;
+  int clusterDone = 0;
+  int clusterTotal = 0;
+  String? lastClusterError;
+  double personMatchThreshold = FaceClusterEngine.balancedThreshold;
+
   bool isResolvingLocations = false;
   int locDone = 0;
   int locTotal = 0;
 
   bool _analysisCancelRequested = false;
   bool _stopFacesRequested = false;
+  bool _stopClusterRequested = false;
 
   final MediaIntelligenceService _intelligence = MediaIntelligenceService();
+  final FaceRecognitionService faceRec = FaceRecognitionService();
   final LocalLlmService llm = LocalLlmService();
   final BackgroundScanService bgScan = BackgroundScanService();
 
@@ -111,6 +121,7 @@ class GalleryStore extends ChangeNotifier {
 
   Future<void> init({bool autoScan = true}) async {
     await _loadOverlays();
+    unawaited(faceRec.loadCache());
     unawaited(llm.init());
     unawaited(bgScan.initialize());
     if (messages.isEmpty) seedWelcomeMessage();
@@ -122,10 +133,11 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Refreshes overlays & background-scan status from SharedPreferences after the
+  /// Refreshes overlays, face embeddings & background-scan status after the
   /// headless Android WorkManager worker runs while the app was closed.
   Future<void> reloadBackgroundProgress() async {
     await _loadOverlays(reloadPrefs: true);
+    await faceRec.loadCache();
     await bgScan.reloadStatus();
     notifyListeners();
   }
@@ -133,7 +145,9 @@ class GalleryStore extends ChangeNotifier {
   @override
   void dispose() {
     _analysisCancelRequested = true;
+    _stopClusterRequested = true;
     _intelligence.dispose();
+    faceRec.dispose();
     llm.dispose();
     bgScan.dispose();
     super.dispose();
@@ -161,6 +175,7 @@ class GalleryStore extends ChangeNotifier {
     });
     return jsonEncode({
       'faceEngineVersion': faceEngineVersion,
+      'personMatchThreshold': personMatchThreshold,
       'people': people.map((p) => p.toJson()).toList(),
       'albums': albums.map((a) => a.toJson()).toList(),
       'overlays': cleaned,
@@ -171,6 +186,10 @@ class GalleryStore extends ChangeNotifier {
   void _restoreOverlaysFromJson(String raw) {
     final map = jsonDecode(raw) as Map<String, dynamic>;
     final savedFaceVer = (map['faceEngineVersion'] as num?)?.toInt() ?? 1;
+    final savedThr = (map['personMatchThreshold'] as num?)?.toDouble();
+    if (savedThr != null && savedThr >= 0.30 && savedThr <= 0.85) {
+      personMatchThreshold = savedThr;
+    }
     people = (map['people'] as List? ?? const [])
         .map((e) => PersonCluster.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -393,6 +412,11 @@ class GalleryStore extends ChangeNotifier {
 
   void stopFaceAnalysis() {
     _stopFacesRequested = true;
+    _stopClusterRequested = true;
+  }
+
+  void stopPersonClustering() {
+    _stopClusterRequested = true;
   }
 
   /// Resolves real GPS coordinates (`latlngAsync` + EXIF fallback) & city names for unscanned items.
@@ -450,7 +474,8 @@ class GalleryStore extends ChangeNotifier {
   }
 
   /// Runs multi-pass offline Google ML Kit Accurate Face Detection across ALL photos
-  /// to auto-categorize Single, Two-Person, Group, Smiling & No-People photos.
+  /// and videos to auto-categorize Single, Two-Person, Group, Smiling & No-People items,
+  /// then clusters detected faces into People (`Person 1`, `Person 2`, …).
   /// Errors are tracked honestly and never poisoned into cached `0 faces`.
   Future<void> analyzeAllFaces({bool force = false}) async {
     if (isAnalyzingFaces) return;
@@ -461,7 +486,11 @@ class GalleryStore extends ChangeNotifier {
       return ov == null || !ov.faceScanned;
     }).toList();
 
-    if (targets.isEmpty) return;
+    if (targets.isEmpty) {
+      // Even if all faces are already detected, make sure un-clustered faces get grouped.
+      unawaited(autoGroupByPerson(force: false));
+      return;
+    }
 
     _stopFacesRequested = false;
     isAnalyzingFaces = true;
@@ -472,6 +501,7 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
 
     var dirty = false;
+    var foundAnyFaces = false;
     for (final m in targets) {
       if (_analysisCancelRequested || _stopFacesRequested) break;
       final result = await _intelligence.detectFaces(m);
@@ -482,6 +512,7 @@ class GalleryStore extends ChangeNotifier {
       } else {
         final ov = _overlayFor(m.id);
         ov.faceScanned = true;
+        ov.bestVideoFrameUs = result.videoFrameUs;
         m.faceCount = result.faceCount;
         m.hasSmilingFace = result.hasSmilingFace;
         m.detectedFaces = result.boxes;
@@ -489,6 +520,10 @@ class GalleryStore extends ChangeNotifier {
         ov.faceCount = result.faceCount;
         ov.hasSmilingFace = result.hasSmilingFace;
         ov.detectedFaces = result.boxes;
+        if (result.faceCount > 0) {
+          ov.embeddingsChecked = false;
+          foundAnyFaces = true;
+        }
         dirty = true;
       }
       faceDone++;
@@ -503,11 +538,176 @@ class GalleryStore extends ChangeNotifier {
 
     if (dirty) await _persist();
     isAnalyzingFaces = false;
+    final cancelled = _analysisCancelRequested || _stopFacesRequested;
     _stopFacesRequested = false;
+    notifyListeners();
+
+    if (!cancelled && foundAnyFaces) {
+      await autoGroupByPerson(force: false);
+    }
+  }
+
+  /// Extracts on-device MobileFaceNet 192-D embeddings for detected faces (photos & videos)
+  /// and automatically groups matching faces into Person clusters (`Person 1`, `Person 2`, …).
+  Future<void> autoGroupByPerson({bool force = false}) async {
+    if (isClusteringPeople) return;
+    final targets = items.where((m) {
+      if (m.trashed) return false;
+      if ((m.faceCount ?? 0) <= 0 || m.detectedFaces.isEmpty) return false;
+      if (force) return true;
+      final ov = _overlays[m.id];
+      return ov == null || !ov.embeddingsChecked || !faceRec.embeddingsByMedia.containsKey(m.id);
+    }).toList();
+
+    if (targets.isEmpty) {
+      if (force && faceRec.embeddingsByMedia.isNotEmpty) {
+        await reclusterWithThreshold(personMatchThreshold);
+      }
+      return;
+    }
+
+    _stopClusterRequested = false;
+    isClusteringPeople = true;
+    clusterDone = 0;
+    clusterTotal = targets.length;
+    lastClusterError = null;
+    notifyListeners();
+
+    final loaded = await faceRec.ensureLoaded();
+    if (!loaded) {
+      lastClusterError = faceRec.lastLoadError ?? 'Face recognition model failed to load';
+      isClusteringPeople = false;
+      notifyListeners();
+      return;
+    }
+
+    var dirty = false;
+    for (final m in targets) {
+      if (_analysisCancelRequested || _stopClusterRequested) break;
+      try {
+        final ov = _overlayFor(m.id);
+        final vecs = await faceRec.extractEmbeddingsForMedia(
+          m,
+          m.detectedFaces,
+          videoFrameUs: ov.bestVideoFrameUs,
+        );
+
+        final storedList = <StoredFaceEmbedding>[];
+        for (var i = 0; i < m.detectedFaces.length; i++) {
+          final box = m.detectedFaces[i];
+          final vec = i < vecs.length ? vecs[i] : null;
+          if (vec == null || vec.isEmpty) continue;
+
+          final (pid, _) = FaceClusterEngine.assignOrCreateCluster(
+            rawEmbedding: vec,
+            people: people,
+            centroids: faceRec.centroids,
+            threshold: personMatchThreshold,
+            coverAssetId: m.assetId,
+            coverFilePath: m.localFilePath,
+            faceBox: box,
+            videoFrameUs: ov.bestVideoFrameUs,
+          );
+          box.personId = pid;
+          if (!m.personIds.contains(pid)) m.personIds.add(pid);
+          storedList.add(StoredFaceEmbedding(
+            boxIndex: i,
+            personId: pid,
+            embedding: vec,
+            x: box.x,
+            y: box.y,
+            w: box.w,
+            h: box.h,
+            videoFrameUs: ov.bestVideoFrameUs,
+          ));
+        }
+
+        if (storedList.isNotEmpty) {
+          faceRec.embeddingsByMedia[m.id] = storedList;
+        }
+        ov.embeddingsChecked = true;
+        ov.personIds = List<String>.from(m.personIds);
+        ov.detectedFaces = List<DetectedFaceBox>.from(m.detectedFaces);
+        dirty = true;
+      } catch (e) {
+        lastClusterError = e.toString();
+      }
+
+      clusterDone++;
+      if (clusterDone % 3 == 0 || clusterDone == clusterTotal) {
+        notifyListeners();
+        if (dirty && (clusterDone % 9 == 0 || clusterDone == clusterTotal)) {
+          await _persist();
+          await faceRec.saveCache();
+          dirty = false;
+        }
+      }
+      // Small yield keeps UI snappy & battery gentle
+      await Future<void>.delayed(const Duration(milliseconds: 12));
+    }
+
+    if (dirty) {
+      await _persist();
+      await faceRec.saveCache();
+    }
+    isClusteringPeople = false;
+    _stopClusterRequested = false;
     notifyListeners();
   }
 
-  /// Runs deep multi-angle (photos) or multi-frame (videos) face detection on one item.
+  /// Instantly re-groups all cached face embeddings with a new similarity threshold
+  /// (zero image re-decoding!). User-renamed & hidden people stay anchored.
+  Future<void> reclusterWithThreshold(double threshold) async {
+    final safeThr = threshold.clamp(0.40, 0.78);
+    personMatchThreshold = safeThr;
+
+    if (faceRec.embeddingsByMedia.isEmpty) {
+      await _persist();
+      notifyListeners();
+      return;
+    }
+
+    pushHistory('Re-group people');
+    final mediaByIdMap = {for (final m in items) m.id: m};
+
+    FaceClusterEngine.reclusterAll(
+      embeddingsByMedia: faceRec.embeddingsByMedia,
+      people: people,
+      centroids: faceRec.centroids,
+      threshold: safeThr,
+      assetIdForMedia: (id) => mediaByIdMap[id]?.assetId,
+      filePathForMedia: (id) => mediaByIdMap[id]?.localFilePath,
+    );
+
+    // Sync assigned personIds back onto every media item & overlay
+    final preservedManualIds = {for (final p in people.where((x) => !x.autoGenerated)) p.id};
+    for (final m in items) {
+      final stored = faceRec.embeddingsByMedia[m.id];
+      if (stored == null || stored.isEmpty) continue;
+      final keepManual = m.personIds.where(preservedManualIds.contains).toSet();
+      for (final f in stored) {
+        if (f.personId != null) {
+          keepManual.add(f.personId!);
+          if (f.boxIndex >= 0 && f.boxIndex < m.detectedFaces.length) {
+            m.detectedFaces[f.boxIndex].personId = f.personId;
+          }
+        }
+      }
+      m.personIds
+        ..clear()
+        ..addAll(keepManual);
+      final ov = _overlayFor(m.id);
+      ov.personIds = List<String>.from(m.personIds);
+      ov.detectedFaces = List<DetectedFaceBox>.from(m.detectedFaces);
+    }
+
+    await _persist();
+    await faceRec.saveCache();
+    notifyListeners();
+  }
+
+  /// Runs deep multi-angle (photos) or multi-frame (videos) face detection on one item
+  /// and extracts its face identity embeddings immediately.
   Future<FaceDetectionResult> rescanSinglePhotoFaces(String mediaId, {bool deepScan = true}) async {
     final m = mediaById(mediaId);
     if (m == null) {
@@ -520,10 +720,62 @@ class GalleryStore extends ChangeNotifier {
       ov.faceCount = result.faceCount;
       ov.hasSmilingFace = result.hasSmilingFace;
       ov.detectedFaces = result.boxes;
+      ov.bestVideoFrameUs = result.videoFrameUs;
+      ov.embeddingsChecked = false;
 
       m.faceCount = result.faceCount;
       m.hasSmilingFace = result.hasSmilingFace;
       m.detectedFaces = result.boxes;
+
+      if (result.faceCount > 0) {
+        final ok = await faceRec.ensureLoaded();
+        if (ok) {
+          final vecs = await faceRec.extractEmbeddingsForMedia(
+            m,
+            m.detectedFaces,
+            videoFrameUs: result.videoFrameUs,
+          );
+          final stored = <StoredFaceEmbedding>[];
+          for (var i = 0; i < m.detectedFaces.length; i++) {
+            final vec = i < vecs.length ? vecs[i] : null;
+            if (vec == null || vec.isEmpty) continue;
+            final box = m.detectedFaces[i];
+            final (pid, _) = FaceClusterEngine.assignOrCreateCluster(
+              rawEmbedding: vec,
+              people: people,
+              centroids: faceRec.centroids,
+              threshold: personMatchThreshold,
+              coverAssetId: m.assetId,
+              coverFilePath: m.localFilePath,
+              faceBox: box,
+              videoFrameUs: result.videoFrameUs,
+            );
+            box.personId = pid;
+            if (!m.personIds.contains(pid)) m.personIds.add(pid);
+            stored.add(StoredFaceEmbedding(
+              boxIndex: i,
+              personId: pid,
+              embedding: vec,
+              x: box.x,
+              y: box.y,
+              w: box.w,
+              h: box.h,
+              videoFrameUs: result.videoFrameUs,
+            ));
+          }
+          if (stored.isNotEmpty) {
+            faceRec.embeddingsByMedia[m.id] = stored;
+            await faceRec.saveCache();
+          }
+          ov.embeddingsChecked = true;
+          ov.personIds = List<String>.from(m.personIds);
+          ov.detectedFaces = List<DetectedFaceBox>.from(m.detectedFaces);
+        }
+      } else {
+        faceRec.removeMedia(m.id);
+        await faceRec.saveCache();
+      }
+
       await _persist();
       notifyListeners();
     } else {
@@ -547,6 +799,8 @@ class GalleryStore extends ChangeNotifier {
       m.detectedFaces = [];
       ov.hasSmilingFace = false;
       ov.detectedFaces = [];
+      faceRec.removeMedia(m.id);
+      unawaited(faceRec.saveCache());
     }
     _persist();
     notifyListeners();
@@ -823,6 +1077,31 @@ class GalleryStore extends ChangeNotifier {
       }
     }).toList();
   }
+
+  List<GalleryMedia> itemsForPerson(String pid) {
+    final list = activeItems.where((m) => m.personIds.contains(pid)).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return list;
+  }
+
+  List<PersonCluster> get visiblePeople {
+    final countById = <String, int>{};
+    for (final m in activeItems) {
+      for (final pid in m.personIds) {
+        countById[pid] = (countById[pid] ?? 0) + 1;
+      }
+    }
+    final list = people.where((p) => !p.hidden).toList();
+    list.sort((a, b) {
+      final ca = countById[a.id] ?? 0;
+      final cb = countById[b.id] ?? 0;
+      if (cb != ca) return cb.compareTo(ca);
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
+  }
+
+  List<PersonCluster> get hiddenPeople => people.where((p) => p.hidden).toList();
 
   List<CitySummary> get citySummaries {
     final map = <String, List<GalleryMedia>>{};
@@ -1175,6 +1454,62 @@ class GalleryStore extends ChangeNotifier {
     if (person == null || n.isEmpty) return;
     pushHistory('Rename "${person.name}" to "$n"');
     person.name = n;
+    person.autoGenerated = false; // Always preserve user-renamed people on re-clustering
+    _persist();
+    notifyListeners();
+  }
+
+  void toggleHidePerson(String pid) {
+    final person = personById(pid);
+    if (person == null) return;
+    pushHistory('${person.hidden ? 'Show' : 'Hide'} "${person.name}"');
+    person.hidden = !person.hidden;
+    _persist();
+    notifyListeners();
+  }
+
+  /// Merges [sourceId] into [targetId], combining their tagged media, face boxes,
+  /// and weighted embedding centroid so split clusters unify in one tap.
+  void mergePeople(String sourceId, String targetId) {
+    if (sourceId == targetId) return;
+    final src = personById(sourceId);
+    final dst = personById(targetId);
+    if (src == null || dst == null) return;
+
+    pushHistory('Merge "${src.name}" into "${dst.name}"');
+    faceRec.mergePerson(sourceId, src.faceSamples, targetId, dst.faceSamples);
+    dst.faceSamples += src.faceSamples;
+    if (!dst.hasFaceCrop && src.hasFaceCrop) {
+      dst.coverAssetId = src.coverAssetId;
+      dst.coverFilePath = src.coverFilePath;
+      dst.coverX = src.coverX;
+      dst.coverY = src.coverY;
+      dst.coverW = src.coverW;
+      dst.coverH = src.coverH;
+      dst.coverVideoFrameUs = src.coverVideoFrameUs;
+    }
+
+    for (final m in items) {
+      var changed = false;
+      if (m.personIds.remove(sourceId)) {
+        if (!m.personIds.contains(targetId)) m.personIds.add(targetId);
+        changed = true;
+      }
+      for (final f in m.detectedFaces) {
+        if (f.personId == sourceId) {
+          f.personId = targetId;
+          changed = true;
+        }
+      }
+      if (changed) {
+        final ov = _overlayFor(m.id);
+        ov.personIds = List<String>.from(m.personIds);
+        ov.detectedFaces = List<DetectedFaceBox>.from(m.detectedFaces);
+      }
+    }
+
+    people.removeWhere((p) => p.id == sourceId);
+    unawaited(faceRec.saveCache());
     _persist();
     notifyListeners();
   }
@@ -1184,11 +1519,23 @@ class GalleryStore extends ChangeNotifier {
     if (person == null) return;
     pushHistory('Delete person "${person.name}"');
     people.removeWhere((p) => p.id == pid);
+    faceRec.removePerson(pid);
     for (final m in items) {
-      if (m.personIds.remove(pid)) {
-        _overlayFor(m.id).personIds = List<String>.from(m.personIds);
+      var changed = false;
+      if (m.personIds.remove(pid)) changed = true;
+      for (final f in m.detectedFaces) {
+        if (f.personId == pid) {
+          f.personId = null;
+          changed = true;
+        }
+      }
+      if (changed) {
+        final ov = _overlayFor(m.id);
+        ov.personIds = List<String>.from(m.personIds);
+        ov.detectedFaces = List<DetectedFaceBox>.from(m.detectedFaces);
       }
     }
+    unawaited(faceRec.saveCache());
     _persist();
     notifyListeners();
   }

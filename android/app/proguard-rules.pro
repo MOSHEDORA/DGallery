@@ -25,6 +25,8 @@
 -keep class com.fluttercandies.photo_manager.** { *; }
 -keep class androidx.work.** { *; }
 -keep class dev.fluttercommunity.workmanager.** { *; }
+-keep class org.tensorflow.lite.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
@@ -33,3 +35,5 @@
 -dontwarn com.google.android.odml.**
 -dontwarn com.google.firebase.**
 -dontwarn javax.annotation.**
+-dontwarn org.tensorflow.lite.**
+-dontwarn com.google.ai.edge.litert.**

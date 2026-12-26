@@ -30,6 +30,7 @@ class FaceDetectionResult {
   final int faceCount;
   final bool hasSmilingFace;
   final List<DetectedFaceBox> boxes;
+  final int? videoFrameUs;
   final bool failed;
   final String? errorMessage;
 
@@ -37,6 +38,7 @@ class FaceDetectionResult {
     required this.faceCount,
     required this.hasSmilingFace,
     required this.boxes,
+    this.videoFrameUs,
     this.failed = false,
     this.errorMessage,
   });
@@ -45,6 +47,7 @@ class FaceDetectionResult {
       : faceCount = 0,
         hasSmilingFace = false,
         boxes = const [],
+        videoFrameUs = null,
         failed = true,
         errorMessage = message;
 }
@@ -402,6 +405,7 @@ class MediaIntelligenceService {
             faces,
             dims?.$1 ?? media.width,
             dims?.$2 ?? media.height,
+            videoFrameUs: frameUs,
           );
 
           if (best == null ||
@@ -430,7 +434,12 @@ class MediaIntelligenceService {
     }
   }
 
-  FaceDetectionResult _facesToResult(List<Face> faces, int imgW, int imgH) {
+  FaceDetectionResult _facesToResult(
+    List<Face> faces,
+    int imgW,
+    int imgH, {
+    int? videoFrameUs,
+  }) {
     final safeW = imgW > 0 ? imgW.toDouble() : 1.0;
     final safeH = imgH > 0 ? imgH.toDouble() : 1.0;
     var smiling = false;
@@ -453,6 +462,7 @@ class MediaIntelligenceService {
       faceCount: faces.length,
       hasSmilingFace: smiling,
       boxes: boxes,
+      videoFrameUs: videoFrameUs,
     );
   }
 

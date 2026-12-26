@@ -2,13 +2,17 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/gallery_models.dart';
+import '../services/face_recognition_service.dart';
 import '../services/gallery_store.dart';
+import '../services/people_subcategorizer.dart';
 import '../widgets/agent_sheet.dart';
 import '../widgets/background_scan_sheet.dart';
+import '../widgets/face_avatar.dart';
 import '../widgets/photo_detail_screen.dart';
 import '../widgets/photo_image.dart';
 import '../widgets/world_map_card.dart';
 import 'people_group_detail_screen.dart';
+import 'person_detail_screen.dart';
 import 'studio_tab.dart';
 
 class DGalleryHomeScreen extends StatefulWidget {
@@ -812,6 +816,127 @@ class _PeopleTab extends StatelessWidget {
                 ],
                 const SizedBox(height: 10),
                 Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                const SizedBox(height: 10),
+                // Offline MobileFaceNet person-identity clustering row
+                Builder(builder: (_) {
+                  final detectedWithFaces = active.where((m) => (m.faceCount ?? 0) > 0).length;
+                  final groupedItems = active.where((m) => m.personIds.isNotEmpty).length;
+                  final visPeople = store.visiblePeople;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.person_search_rounded, color: scheme.primary, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              store.isClusteringPeople
+                                  ? 'Grouping by person… ${store.clusterDone} / ${store.clusterTotal}'
+                                  : 'Group by Person (${visPeople.length} people)',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          ),
+                          if (store.isClusteringPeople)
+                            TextButton(
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: store.stopPersonClustering,
+                              child: const Text('Stop', style: TextStyle(fontSize: 12)),
+                            )
+                          else
+                            FilledButton.tonal(
+                              style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: detectedWithFaces == 0
+                                  ? () => store.analyzeAllFaces(force: false)
+                                  : () => store.autoGroupByPerson(force: groupedItems >= detectedWithFaces),
+                              child: Text(
+                                detectedWithFaces == 0
+                                    ? 'Scan First'
+                                    : groupedItems < detectedWithFaces
+                                        ? 'Group Now'
+                                        : 'Re-group',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Offline MobileFaceNet matches faces across photos & videos ($groupedItems / $detectedWithFaces with faces grouped).',
+                        style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                      ),
+                      if (store.isClusteringPeople && store.clusterTotal > 0) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value: store.clusterDone / store.clusterTotal,
+                            minHeight: 5,
+                          ),
+                        ),
+                      ],
+                      if (store.lastClusterError != null) ...[
+                        const SizedBox(height: 6),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Person Grouping Error'),
+                                content: SelectableText(
+                                  store.lastClusterError ?? 'Unknown error',
+                                  style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+                                ),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                                ],
+                              ),
+                            );
+                          },
+                          child: Text(
+                            'Grouping warning (tap for details): ${store.lastClusterError}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.error,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Match:',
+                            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+                          ),
+                          for (final preset in const [
+                            ('Loose', FaceClusterEngine.looseThreshold),
+                            ('Balanced', FaceClusterEngine.balancedThreshold),
+                            ('Strict', FaceClusterEngine.strictThreshold),
+                          ])
+                            ChoiceChip(
+                              label: Text(preset.$1, style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              selected: (store.personMatchThreshold - preset.$2).abs() < 0.03,
+                              onSelected: store.isClusteringPeople
+                                  ? null
+                                  : (_) => store.reclusterWithThreshold(preset.$2),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                }),
+                const SizedBox(height: 10),
+                Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.45)),
                 const SizedBox(height: 6),
                 AnimatedBuilder(
                   animation: store.bgScan,
@@ -924,70 +1049,209 @@ class _PeopleTab extends StatelessWidget {
         ),
         const SizedBox(height: 22),
 
-        // Labeled People
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Named People (${store.people.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            TextButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined, size: 18), label: const Text('Add')),
-          ],
-        ),
-        if (store.people.isEmpty)
-          Text(
-            'Tap "Add" or open any photo → Details → People Tagged to group specific people by name.',
-            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-          )
-        else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: store.people.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 0.96),
-            itemBuilder: (_, i) {
-              final person = store.people[i];
-              final matches = active.where((m) => m.personIds.contains(person.id)).toList();
-              final cover = matches.isNotEmpty ? matches.first : null;
-              return Card(
-                elevation: 0,
-                color: scheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6))),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: () => store.applyFilter(ActiveFilter(personId: person.id)),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        ClipOval(
-                          child: SizedBox(
-                            width: 64,
-                            height: 64,
-                            child: cover != null
-                                ? DGalleryMediaImage(media: cover, thumbSize: 200)
-                                : Container(color: scheme.surfaceContainerHighest, alignment: Alignment.center, child: Text(person.name[0].toUpperCase(), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
+        // Categorized People (Auto-clustered + User-named)
+        Builder(builder: (_) {
+          final visible = store.visiblePeople;
+          final hidden = store.hiddenPeople;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('People (${visible.length})', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  TextButton.icon(onPressed: onAddPerson, icon: const Icon(Icons.person_add_outlined, size: 18), label: const Text('Add')),
+                ],
+              ),
+              if (visible.isEmpty)
+                Text(
+                  'Tap "Group Now" above to auto-categorize faces into Person 1, Person 2… or tap "Add" to create a person manually.',
+                  style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                )
+              else
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: visible.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 0.90),
+                  itemBuilder: (_, i) {
+                    final person = visible[i];
+                    final matches = store.itemsForPerson(person.id);
+                    final cover = matches.isNotEmpty ? matches.first : null;
+                    return Card(
+                      elevation: 0,
+                      color: scheme.surfaceContainerLow,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PersonDetailScreen(
+                              store: store,
+                              personId: person.id,
+                              onAskAgent: onAskAgent,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${matches.length} items', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        child: Stack(
                           children: [
-                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.edit_outlined, size: 16), onPressed: () => onRenamePerson(person)),
-                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, size: 16), onPressed: () => store.deletePerson(person.id)),
+                            Positioned(
+                              top: 4,
+                              right: 2,
+                              child: PopupMenuButton<String>(
+                                icon: Icon(Icons.more_vert, size: 18, color: scheme.onSurfaceVariant),
+                                padding: EdgeInsets.zero,
+                                onSelected: (action) {
+                                  switch (action) {
+                                    case 'rename':
+                                      onRenamePerson(person);
+                                    case 'merge':
+                                      _showMergeDialog(context, store, person);
+                                    case 'hide':
+                                      store.toggleHidePerson(person.id);
+                                    case 'delete':
+                                      store.deletePerson(person.id);
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'rename', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename'), dense: true)),
+                                  PopupMenuItem(value: 'merge', child: ListTile(leading: Icon(Icons.merge_rounded), title: Text('Merge with…'), dense: true)),
+                                  PopupMenuItem(value: 'hide', child: ListTile(leading: Icon(Icons.visibility_off_outlined), title: Text('Hide'), dense: true)),
+                                  PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Delete'), dense: true)),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 16, 12, 10),
+                              child: Center(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    DGalleryFaceAvatar(
+                                      store: store,
+                                      person: person,
+                                      size: 72,
+                                      fallbackMedia: cover,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      person.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      PeopleSubcategorizer.countLabel(matches),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                                    ),
+                                    if (person.autoGenerated) ...[
+                                      const SizedBox(height: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: scheme.secondaryContainer.withValues(alpha: 0.7),
+                                          borderRadius: BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          'Tap to name',
+                                          style: TextStyle(fontSize: 10, color: scheme.onSecondaryContainer, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
+              if (hidden.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ExpansionTile(
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+                  title: Text(
+                    'Hidden People (${hidden.length})',
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+                  ),
+                  children: [
+                    for (final hp in hidden)
+                      ListTile(
+                        dense: true,
+                        leading: DGalleryFaceAvatar(store: store, person: hp, size: 36),
+                        title: Text(hp.name),
+                        trailing: TextButton(
+                          onPressed: () => store.toggleHidePerson(hp.id),
+                          child: const Text('Unhide'),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          );
+        }),
       ],
     );
   }
+}
+
+void _showMergeDialog(BuildContext context, GalleryStore store, PersonCluster source) {
+  final others = store.people.where((p) => p.id != source.id && !p.hidden).toList();
+  if (others.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Need at least one other person to merge into.')),
+    );
+    return;
+  }
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        children: [
+          Text(
+            'Merge "${source.name}" into…',
+            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Combines all photos, videos, and future auto-matching into the selected person.',
+            style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          for (final target in others)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: DGalleryFaceAvatar(
+                store: store,
+                person: target,
+                size: 44,
+                fallbackMedia: store.itemsForPerson(target.id).firstOrNull,
+              ),
+              title: Text(target.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(PeopleSubcategorizer.countLabel(store.itemsForPerson(target.id))),
+              trailing: const Icon(Icons.merge_rounded),
+              onTap: () {
+                store.mergePeople(source.id, target.id);
+                Navigator.pop(ctx);
+              },
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 // =========================================================================

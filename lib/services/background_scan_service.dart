@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../models/gallery_models.dart';
+import 'face_recognition_service.dart';
 import 'gallery_store.dart';
 import 'media_intelligence_service.dart';
 
@@ -87,6 +88,14 @@ Future<void> _runHeadlessBatch({
   }
 
   final savedFaceVer = (root['faceEngineVersion'] as num?)?.toInt() ?? 1;
+  final threshold = ((root['personMatchThreshold'] as num?)?.toDouble() ??
+          FaceClusterEngine.balancedThreshold)
+      .clamp(0.40, 0.78);
+  final people = (root['people'] as List? ?? const [])
+      .whereType<Map<String, dynamic>>()
+      .map(PersonCluster.fromJson)
+      .toList();
+
   final overlays = <String, MediaOverlay>{};
   final rawOv = root['overlays'] as Map<String, dynamic>? ?? const {};
   rawOv.forEach((k, v) {
@@ -97,12 +106,15 @@ Future<void> _runHeadlessBatch({
         parsed.faceCount = null;
         parsed.hasSmilingFace = false;
         parsed.detectedFaces = [];
+        parsed.embeddingsChecked = false;
       }
       overlays[k] = parsed;
     }
   });
 
   final intel = MediaIntelligenceService();
+  final faceRec = FaceRecognitionService();
+  await faceRec.loadCache();
   final rawGc = root['geocodeCache'] as Map<String, dynamic>?;
   if (rawGc != null) intel.loadGeocodeCache(rawGc);
 
@@ -113,7 +125,8 @@ Future<void> _runHeadlessBatch({
     });
     final payload = jsonEncode({
       'faceEngineVersion': GalleryStore.faceEngineVersion,
-      'people': root['people'] ?? const [],
+      'personMatchThreshold': threshold,
+      'people': people.map((p) => p.toJson()).toList(),
       'albums': root['albums'] ?? const [],
       'overlays': cleaned,
       'geocodeCache': intel.exportGeocodeCache(),
@@ -146,7 +159,14 @@ Future<void> _runHeadlessBatch({
       for (final entity in list) {
         if (entity.type != AssetType.image && entity.type != AssetType.video) continue;
         final ov = overlays[entity.id];
-        if (ov == null || !ov.faceScanned || !ov.locationChecked) {
+        final needsFaces = ov == null || !ov.faceScanned;
+        final needsEmbed = ov != null &&
+            ov.faceScanned &&
+            (ov.faceCount ?? 0) > 0 &&
+            ov.detectedFaces.isNotEmpty &&
+            !ov.embeddingsChecked;
+        final needsGps = ov == null || !ov.locationChecked;
+        if (needsFaces || needsEmbed || needsGps) {
           targets.add(entity);
           if (targets.length >= batchSize) break;
         }
@@ -162,9 +182,11 @@ Future<void> _runHeadlessBatch({
 
     var scanned = 0;
     var facesWithPeople = 0;
+    var peopleMatched = 0;
     var gpsFound = 0;
     var consecutiveErrors = 0;
     var dirty = false;
+    var embDirty = false;
 
     for (final entity in targets) {
       if (_bgStopRequested) break;
@@ -212,7 +234,62 @@ Future<void> _runHeadlessBatch({
           ov.faceCount = faceRes.faceCount;
           ov.hasSmilingFace = faceRes.hasSmilingFace;
           ov.detectedFaces = faceRes.boxes;
-          if (faceRes.faceCount > 0) facesWithPeople++;
+          ov.bestVideoFrameUs = faceRes.videoFrameUs;
+          if (faceRes.faceCount > 0) {
+            ov.embeddingsChecked = false;
+            facesWithPeople++;
+          } else {
+            ov.embeddingsChecked = true;
+          }
+          dirty = true;
+        }
+      }
+
+      if (ov.faceScanned &&
+          (ov.faceCount ?? 0) > 0 &&
+          ov.detectedFaces.isNotEmpty &&
+          !ov.embeddingsChecked &&
+          !_bgStopRequested) {
+        final ok = await faceRec.ensureLoaded();
+        if (ok) {
+          final vecs = await faceRec.extractEmbeddingsForMedia(
+            media,
+            ov.detectedFaces,
+            videoFrameUs: ov.bestVideoFrameUs,
+          );
+          final stored = <StoredFaceEmbedding>[];
+          for (var i = 0; i < ov.detectedFaces.length; i++) {
+            final vec = i < vecs.length ? vecs[i] : null;
+            if (vec == null || vec.isEmpty) continue;
+            final box = ov.detectedFaces[i];
+            final (pid, _) = FaceClusterEngine.assignOrCreateCluster(
+              rawEmbedding: vec,
+              people: people,
+              centroids: faceRec.centroids,
+              threshold: threshold,
+              coverAssetId: entity.id,
+              faceBox: box,
+              videoFrameUs: ov.bestVideoFrameUs,
+            );
+            box.personId = pid;
+            if (!ov.personIds.contains(pid)) ov.personIds.add(pid);
+            stored.add(StoredFaceEmbedding(
+              boxIndex: i,
+              personId: pid,
+              embedding: vec,
+              x: box.x,
+              y: box.y,
+              w: box.w,
+              h: box.h,
+              videoFrameUs: ov.bestVideoFrameUs,
+            ));
+            peopleMatched++;
+          }
+          if (stored.isNotEmpty) {
+            faceRec.embeddingsByMedia[entity.id] = stored;
+            embDirty = true;
+          }
+          ov.embeddingsChecked = true;
           dirty = true;
         }
       }
@@ -235,6 +312,10 @@ Future<void> _runHeadlessBatch({
       if (dirty && scanned % 5 == 0) {
         await saveOverlays();
         dirty = false;
+        if (embDirty) {
+          await faceRec.saveCache();
+          embDirty = false;
+        }
       }
 
       // Gentle yield keeps CPU cool and battery impact negligible.
@@ -242,14 +323,16 @@ Future<void> _runHeadlessBatch({
     }
 
     if (dirty) await saveOverlays();
+    if (embDirty) await faceRec.saveCache();
 
     await prefs.setString(_kPrefLastRunAt, DateTime.now().toIso8601String());
     await prefs.setString(
       _kPrefLastSummary,
-      'Scanned $scanned item${scanned == 1 ? '' : 's'} · $facesWithPeople with faces · $gpsFound GPS',
+      'Scanned $scanned item${scanned == 1 ? '' : 's'} · $facesWithPeople with faces · $peopleMatched clustered · $gpsFound GPS',
     );
   } finally {
     intel.dispose();
+    faceRec.dispose();
   }
 }
 
