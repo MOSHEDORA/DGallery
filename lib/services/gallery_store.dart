@@ -1135,11 +1135,13 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  static int _idSeq = 0;
+
   PersonCluster createPerson(String name, {GalleryMedia? cover}) {
     final n = name.trim();
     pushHistory('Add person "$n"');
     final person = PersonCluster(
-      id: 'per_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'per_${DateTime.now().microsecondsSinceEpoch}_${_idSeq++}',
       name: n,
       coverAssetId: cover?.assetId,
       coverFilePath: cover?.localFilePath,
@@ -1231,7 +1233,7 @@ class GalleryStore extends ChangeNotifier {
     if (n.isEmpty) return;
     pushHistory('Create album "$n"');
     albums.add(PhotoAlbum(
-      id: 'alb_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'alb_${DateTime.now().microsecondsSinceEpoch}_${_idSeq++}',
       name: n,
       desc: desc.trim(),
       mediaIds: List<String>.from(initialIds),
