@@ -2,6 +2,7 @@ import 'package:dgallery/main.dart';
 import 'package:dgallery/models/gallery_models.dart';
 import 'package:dgallery/models/studio_models.dart';
 import 'package:dgallery/services/ai_agent_service.dart';
+import 'package:dgallery/services/ai_style_clone_service.dart';
 import 'package:dgallery/services/gallery_store.dart';
 import 'package:dgallery/services/local_llm_service.dart';
 import 'package:dgallery/services/people_subcategorizer.dart';
@@ -311,5 +312,89 @@ void main() {
     expect(store.mediaById('bg1')?.faceCount, 2);
     expect(store.mediaById('bg1')?.place.city, 'Bengaluru');
     expect(store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).map((m) => m.id), ['bg1']);
+  });
+
+  test('AiStyleCloneService parses FFmpeg cuts, classifies Style DNA & auto-edits timeline', () async {
+    // 1. Parse FFmpeg showinfo pts_time scene cuts (deduplicates too-close bursts)
+    const sampleLog = '''
+[Parsed_showinfo_1 @ 0x0] n:0 pts:15000 pts_time:1.25 duration:300
+[Parsed_showinfo_1 @ 0x0] n:1 pts:16000 pts_time:1.35 duration:300
+[Parsed_showinfo_1 @ 0x0] n:2 pts:30000 pts_time:2.60 duration:300
+[Parsed_showinfo_1 @ 0x0] n:3 pts:45000 pts_time:4.10 duration:300
+''';
+    expect(AiStyleCloneService.parseSceneCutTimestamps(sampleLog), [1.25, 2.60, 4.10]);
+
+    // 2. Monochrome + letterbox -> noir + cinema_bars + fadeblack
+    final noirStyle = AiStyleCloneService.classifyStyleFromMetrics(
+      metrics: const VisualFrameMetrics(
+        brightness: -0.1,
+        contrast: 1.28,
+        saturation: 0.03,
+        warmth: 0.0,
+        vignetteStrength: 0.3,
+        hasLetterbox: true,
+        isMonochrome: true,
+      ),
+      segmentDurations: const [3.2, 3.0],
+    );
+    expect(noirStyle.filterId, 'noir');
+    expect(noirStyle.effectId, 'cinema_bars');
+    expect(noirStyle.transitionId, 'fadeblack');
+    expect(noirStyle.pacingLabel, 'Slow Cinematic');
+
+    // 3. Natural language prompt planner
+    final cyber = AiStyleCloneService.planPromptStyleRuleBased('Fast cyberpunk neon glitch reel');
+    expect(cyber.filterId, 'cyber');
+    expect(cyber.effectId, 'glitch');
+    expect(cyber.aspectId, '9_16');
+    expect(cyber.pacingLabel, 'Fast Beat Cut');
+
+    // 4. Smart auto-edit builds timeline matching reference cut durations & hero hook order
+    final rawA = GalleryMedia(
+      id: 'raw_a',
+      title: 'Landscape Clip',
+      kind: MediaKind.video,
+      durationSeconds: 10,
+      aspectRatio: 1.77,
+      date: DateTime(2026, 12, 1),
+      timeOfDay: 'Midday',
+      season: 'Winter',
+      orientation: 'Landscape',
+      deviceAlbum: 'Camera',
+      place: MediaPlace(hasLocation: false, label: 'Camera'),
+      category: 'Video',
+      width: 1920,
+      height: 1080,
+    );
+    final rawB = GalleryMedia(
+      id: 'raw_b',
+      title: 'Hero Smile',
+      kind: MediaKind.image,
+      aspectRatio: 0.75,
+      date: DateTime(2026, 12, 2),
+      timeOfDay: 'Golden Hour',
+      season: 'Winter',
+      orientation: 'Portrait',
+      deviceAlbum: 'Camera',
+      place: MediaPlace(hasLocation: true, label: 'Jaipur, India', city: 'Jaipur', country: 'India', lat: 26.9, lng: 75.8),
+      category: 'Camera',
+      width: 1080,
+      height: 1440,
+      favorite: true,
+      faceCount: 1,
+      hasSmilingFace: true,
+    );
+    final edited = await AiStyleCloneService.buildEditedProject(
+      rawMedia: [rawA, rawB],
+      style: cyber,
+      smartOrder: true,
+      autoCaptions: true,
+    );
+    // Favorite smiling portrait becomes opening hook!
+    expect(edited.clips.first.media.id, 'raw_b');
+    expect(edited.clips.first.transitionId, 'cut');
+    expect(edited.clips[1].transitionId, cyber.transitionId);
+    expect(edited.captions, isNotEmpty);
+    expect(edited.captions.first.text, contains('Jaipur'));
   });
 }

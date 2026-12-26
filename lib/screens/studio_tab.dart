@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/studio_models.dart';
 import '../services/gallery_store.dart';
+import '../widgets/ai_style_clone_sheet.dart';
 import '../widgets/local_llm_sheet.dart';
 import '../widgets/photo_image.dart';
 import 'photo_editor_screen.dart';
@@ -224,6 +225,81 @@ class _StudioTabState extends State<StudioTab> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
+        // Hero AI Style Clone & Prompt Auto-Edit Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF0F766E), Color(0xFF3730A3)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.auto_awesome, color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('AI Style Clone', style: TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.w800)),
+                        Text('Give a reference video + raw clips → AI edits like it', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF0F172A),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => AiStyleCloneSheet.show(context, store: widget.store),
+                      icon: const Icon(Icons.video_library_outlined, size: 17),
+                      label: const Text('Clone Video', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.55)),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => AiStyleCloneSheet.show(
+                        context,
+                        store: widget.store,
+                        startInPromptMode: true,
+                      ),
+                      icon: const Icon(Icons.text_fields_rounded, size: 17),
+                      label: const Text('Prompt Edit', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
         // Hero Create Row
         Row(
           children: [

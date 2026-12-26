@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/studio_models.dart';
+import '../services/ai_style_clone_service.dart';
 import '../services/gallery_store.dart';
 import '../services/media_export_service.dart';
+import '../widgets/ai_style_clone_sheet.dart';
 import '../widgets/photo_image.dart';
 
 class _VideoEditorSnapshot {
@@ -54,10 +56,18 @@ class VideoEditorScreen extends StatefulWidget {
   final List<TimelineClip> initialClips;
   final String aspectId;
   final String filterId;
+  final double initialFilterIntensity;
   final String effectId;
+  final double initialBrightness;
+  final double initialContrast;
+  final double initialSaturation;
   final String? initialTitle;
+  final List<TimedCaption>? initialCaptions;
   final bool initialBlurBackground;
   final ClipMotion initialMotion;
+  final String? initialMusicPath;
+  final String? initialMusicName;
+  final String? initialAiSummary;
 
   const VideoEditorScreen({
     super.key,
@@ -65,10 +75,18 @@ class VideoEditorScreen extends StatefulWidget {
     required this.initialClips,
     this.aspectId = '9_16',
     this.filterId = 'none',
+    this.initialFilterIntensity = 1.0,
     this.effectId = 'none',
+    this.initialBrightness = 0.0,
+    this.initialContrast = 1.0,
+    this.initialSaturation = 1.0,
     this.initialTitle,
+    this.initialCaptions,
     this.initialBlurBackground = true,
     this.initialMotion = ClipMotion.none,
+    this.initialMusicPath,
+    this.initialMusicName,
+    this.initialAiSummary,
   });
 
   @override
@@ -97,6 +115,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   double _contrast = 1.0; // 0.5 .. 1.8
   double _saturation = 1.0; // 0.0 .. 2.0
   String? _titleOverlay;
+  String? _aiSummary;
   List<TimedCaption> _captions = [];
 
   String? _musicPath;
@@ -135,9 +154,22 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     }).toList();
     _aspectId = widget.aspectId;
     _filterId = widget.filterId;
+    _filterIntensity = widget.initialFilterIntensity.clamp(0.0, 1.0);
     _effectId = widget.effectId;
+    _brightness = widget.initialBrightness.clamp(-0.4, 0.4);
+    _contrast = widget.initialContrast.clamp(0.5, 1.8);
+    _saturation = widget.initialSaturation.clamp(0.0, 2.0);
     _blurBackground = widget.initialBlurBackground;
     _titleOverlay = widget.initialTitle;
+    _musicPath = widget.initialMusicPath;
+    _musicName = widget.initialMusicName;
+    _aiSummary = widget.initialAiSummary;
+    if (widget.initialCaptions != null) {
+      _captions = widget.initialCaptions!
+          .map((c) => TimedCaption(id: c.id, text: c.text, startSec: c.startSec, endSec: c.endSec, color: c.color))
+          .toList();
+    }
+    if (_aiSummary != null) _tool = 'ai';
     if (_clips.isNotEmpty) _loadActiveClip(autoPlay: false);
   }
 
@@ -927,6 +959,33 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         children: [
           Column(
             children: [
+              if (_aiSummary != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                  color: const Color(0xFF0F766E).withValues(alpha: 0.25),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, color: _accent, size: 15),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _aiSummary!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 11),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        icon: const Icon(Icons.close, color: Colors.white70, size: 15),
+                        onPressed: () => setState(() => _aiSummary = null),
+                      ),
+                    ],
+                  ),
+                ),
               // Preview Stage
               Expanded(
                 child: Center(
@@ -1208,6 +1267,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     children: [
+                      _dockBtn('ai', 'AI Studio', Icons.auto_awesome),
                       _dockBtn('edit', 'Edit', Icons.content_cut),
                       _dockBtn('trim', 'Trim', Icons.tune),
                       _dockBtn('speed', 'Speed', Icons.speed),
@@ -1296,9 +1356,169 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     );
   }
 
+  void _applyAiProject(AiEditedProject p) {
+    _pushUndo();
+    setState(() {
+      _clips = p.clips.map((c) => c.clone()).toList();
+      _aspectId = p.style.aspectId;
+      _filterId = p.style.filterId;
+      _filterIntensity = p.style.filterIntensity;
+      _effectId = p.style.effectId;
+      _brightness = p.style.brightness;
+      _contrast = p.style.contrast;
+      _saturation = p.style.saturation;
+      _blurBackground = p.style.blurBackground;
+      _titleOverlay = p.titleOverlay;
+      _captions = p.captions;
+      if (p.musicPath != null) {
+        _musicPath = p.musicPath;
+        _musicName = p.musicName;
+      }
+      _aiSummary = p.style.summary;
+      _activeIndex = 0;
+    });
+    _loadActiveClip(autoPlay: false);
+    _snack('AI applied "${p.style.filterName}" style & ${p.style.pacingLabel} cuts!');
+  }
+
+  void _aiAutoColor() {
+    _pushUndo();
+    setState(() {
+      _brightness = 0.04;
+      _contrast = 1.14;
+      _saturation = 1.18;
+      if (_filterId == 'none') {
+        _filterId = 'vivid';
+        _filterIntensity = 0.65;
+      }
+    });
+    _snack('Applied AI Auto-Color balance');
+  }
+
+  void _aiSmartReorder() {
+    if (_clips.length < 2) return;
+    _pushUndo();
+    final orderedMedia = AiStyleCloneService.smartOrderClips(_clips.map((c) => c.media).toList());
+    final byMediaId = <String, List<TimelineClip>>{};
+    for (final c in _clips) {
+      byMediaId.putIfAbsent(c.media.id, () => []).add(c);
+    }
+    final nextClips = <TimelineClip>[];
+    for (final m in orderedMedia) {
+      final bucket = byMediaId[m.id];
+      if (bucket != null && bucket.isNotEmpty) {
+        nextClips.add(bucket.removeAt(0));
+      }
+    }
+    for (var i = 0; i < nextClips.length; i++) {
+      if (i == 0) nextClips[i].transitionId = 'cut';
+    }
+    setState(() {
+      _clips = nextClips;
+      _activeIndex = 0;
+    });
+    _loadActiveClip(autoPlay: false);
+    _snack('Reordered clips with hero/smiling hook first!');
+  }
+
+  void _aiApplyPacing(double targetSec, String transitionId, String label) {
+    _pushUndo();
+    setState(() {
+      for (var i = 0; i < _clips.length; i++) {
+        final c = _clips[i];
+        c.transitionId = i == 0 ? 'cut' : transitionId;
+        c.transitionDurationSec = targetSec <= 1.2 ? 0.25 : 0.45;
+        if (!c.media.isVideo) {
+          c.startSec = 0;
+          c.endSec = targetSec;
+          c.sourceDurationSec = targetSec;
+        } else if (c.sourceDurationSec > targetSec + 0.5) {
+          c.startSec = ((c.sourceDurationSec - targetSec) * 0.35).clamp(0.0, c.sourceDurationSec - targetSec);
+          c.endSec = c.startSec + targetSec;
+        }
+      }
+    });
+    _loadActiveClip(autoPlay: false);
+    _snack('Applied $label (~${targetSec.toStringAsFixed(1)}s cuts)');
+  }
+
+  Future<void> _aiAutoCaptionsAll() async {
+    if (_aiBusy || _clips.isEmpty) return;
+    setState(() => _aiBusy = true);
+    _pushUndo();
+    final generated = <TimedCaption>[];
+    double cursor = 0.0;
+    for (var i = 0; i < _clips.length; i++) {
+      final c = _clips[i];
+      final m = c.media;
+      if (i < 5) {
+        String text;
+        if (widget.store.llm.isLoaded && i == 0) {
+          text = await widget.store.llm.suggestCreativeTitle(
+            hint: '${m.title} ${m.place.city ?? ''} ${m.timeOfDay}',
+            isVideo: true,
+          );
+        } else if (m.place.city != null && m.place.city!.isNotEmpty) {
+          text = i == 0 ? '📍 ${m.place.city}' : '${m.place.city} · ${m.timeOfDay}';
+        } else if (m.hasSmilingFace) {
+          text = i == 0 ? 'Best moments ✨' : 'All smiles';
+        } else {
+          text = i == 0 ? '${m.timeOfDay} vibes' : m.category;
+        }
+        generated.add(TimedCaption(
+          id: 'aicap_${DateTime.now().microsecondsSinceEpoch}_$i',
+          text: text,
+          startSec: cursor + 0.08,
+          endSec: cursor + math.max(0.7, c.outputDuration - 0.12),
+          color: i == 0 ? const Color(0xFFFDE047) : Colors.white,
+        ));
+      }
+      cursor += c.outputDuration;
+    }
+    if (!mounted) return;
+    setState(() {
+      _captions = generated;
+      _aiBusy = false;
+    });
+    _snack('Generated ${generated.length} timed caption(s)!');
+  }
+
   Widget _buildToolPanel(TimelineClip? clip) {
     if (clip == null) return const SizedBox.shrink();
     switch (_tool) {
+      case 'ai':
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _miniAction(Icons.video_library_outlined, 'Clone Ref Video', () {
+                AiStyleCloneSheet.show(
+                  context,
+                  store: widget.store,
+                  fixedRawMedia: _clips.map((c) => c.media).toList(),
+                  onProjectReady: _applyAiProject,
+                );
+              }),
+              _miniAction(Icons.auto_awesome, 'AI Prompt Edit', () {
+                AiStyleCloneSheet.show(
+                  context,
+                  store: widget.store,
+                  startInPromptMode: true,
+                  fixedRawMedia: _clips.map((c) => c.media).toList(),
+                  onProjectReady: _applyAiProject,
+                );
+              }),
+              _miniAction(Icons.auto_fix_high, 'Auto-Color', _aiAutoColor),
+              _miniAction(Icons.closed_caption_outlined, _aiBusy ? 'Working…' : 'Auto-Captions', _aiAutoCaptionsAll),
+              _miniAction(Icons.sort, 'Hook Order', _aiSmartReorder),
+              _miniAction(Icons.bolt, 'Fast 1.0s', () => _aiApplyPacing(1.0, 'zoomin', 'Fast Beat')),
+              _miniAction(Icons.timelapse, 'Balanced 2.0s', () => _aiApplyPacing(2.0, 'slideleft', 'Balanced')),
+              _miniAction(Icons.theaters_outlined, 'Cinema 3.2s', () => _aiApplyPacing(3.2, 'fade', 'Cinema')),
+              _miniAction(Icons.title, 'AI Title', _generateAiTitle),
+            ],
+          ),
+        );
+
       case 'edit':
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,

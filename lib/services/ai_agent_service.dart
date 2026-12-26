@@ -454,9 +454,13 @@ class AiAgentService {
       store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **People**.'));
       return;
     }
-    if (RegExp(r'\b(open studio|open templates?|edit video|edit photo|make a reel|video editor|photo editor)\b').hasMatch(q)) {
+    if (RegExp(r'\b(open studio|open templates?|edit video|edit photo|make a reel|video editor|photo editor|clone\s+video|style\s+clone|auto[\s-]*edit|edit\s+like|ai\s+editor)\b').hasMatch(q)) {
       store.setTab(2);
-      store.addMessage(AgentMessage(id: _uid(), isUser: false, text: 'Opened **Studio & Templates** — cut videos, add effects/transitions, or edit photos!'));
+      store.addMessage(AgentMessage(
+        id: _uid(),
+        isUser: false,
+        text: 'Opened **Studio** — tap **AI Style Clone** to copy any reference video\'s cuts, color, effects, transitions & audio onto your raw photos and videos!',
+      ));
       return;
     }
     if (RegExp(r'^(open|go to|switch to)\s+(the\s+)?(places|map)\b').hasMatch(q)) {
