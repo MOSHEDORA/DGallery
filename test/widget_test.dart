@@ -4,6 +4,7 @@ import 'package:dgallery/models/studio_models.dart';
 import 'package:dgallery/services/ai_agent_service.dart';
 import 'package:dgallery/services/gallery_store.dart';
 import 'package:dgallery/services/local_llm_service.dart';
+import 'package:dgallery/services/people_subcategorizer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -191,5 +192,82 @@ void main() {
     expect(store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).map((m) => m.id), ['p1']);
     store.setManualFaceCount('p1', 1);
     expect(store.itemsForPeopleGroup(PeopleGroupFilter.single).map((m) => m.id), ['p1']);
+  });
+
+  test('PeopleSubcategorizer groups photos & videos by Face, Place, and Date', () async {
+    final store = GalleryStore();
+    await store.init(autoScan: false);
+    final rahul = store.createPerson('Rahul');
+    final priya = store.createPerson('Priya');
+
+    final p1 = GalleryMedia(
+      id: 'd1',
+      title: 'Couple Selfie',
+      kind: MediaKind.image,
+      aspectRatio: 0.75,
+      date: DateTime(2026, 12, 10, 17, 30),
+      timeOfDay: 'Golden Hour',
+      season: 'Winter',
+      orientation: 'Portrait',
+      deviceAlbum: 'Camera',
+      place: MediaPlace(hasLocation: true, label: 'Goa, India', city: 'Goa', country: 'India', lat: 15.3, lng: 74.1),
+      personIds: [rahul.id, priya.id],
+      category: 'Camera',
+      width: 1080,
+      height: 1440,
+      faceCount: 2,
+      hasSmilingFace: true,
+      detectedFaces: const [
+        DetectedFaceBox(x: 0.1, y: 0.2, w: 0.3, h: 0.25, smiling: true),
+        DetectedFaceBox(x: 0.5, y: 0.2, w: 0.28, h: 0.24, smiling: true),
+      ],
+    );
+    final v1 = GalleryMedia(
+      id: 'v1',
+      title: 'Duo Dance Clip',
+      kind: MediaKind.video,
+      durationSeconds: 12,
+      aspectRatio: 0.56,
+      date: DateTime(2026, 12, 11, 21, 0),
+      timeOfDay: 'Night',
+      season: 'Winter',
+      orientation: 'Portrait',
+      deviceAlbum: 'Snapchat',
+      place: MediaPlace(hasLocation: false, label: 'Snapchat'),
+      category: 'Video',
+      width: 1080,
+      height: 1920,
+      faceCount: 2,
+      hasSmilingFace: true,
+      detectedFaces: const [
+        DetectedFaceBox(x: 0.2, y: 0.2, w: 0.15, h: 0.12, smiling: true),
+        DetectedFaceBox(x: 0.55, y: 0.2, w: 0.14, h: 0.11, smiling: false),
+      ],
+    );
+    store.items = [p1, v1];
+
+    // Videos are included inside Two-Person people group!
+    final twoItems = store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople);
+    expect(twoItems.map((m) => m.id).toSet(), {'d1', 'v1'});
+    expect(v1.peopleGroupLabel, 'Two-Person Video');
+    expect(PeopleSubcategorizer.countLabel(twoItems), '1 photo · 1 video');
+
+    // Face sub-groups (Pairs, Both Smiling / One Smiling, Close-up / Portrait, Untagged)
+    final fg = PeopleSubcategorizer.byFace(twoItems, PeopleGroupFilter.twoPeople, store.people);
+    expect(fg.namedOrPairs.map((b) => b.label), ['Priya + Rahul']);
+    expect(fg.expressions.map((b) => b.label), ['Both Smiling', 'One Smiling']);
+    expect(fg.framing.map((b) => b.label), ['Close-up / Selfie', 'Portrait Shot']);
+    expect(fg.untagged.map((m) => m.id), ['v1']);
+
+    // Place sub-groups (GPS vs Folder)
+    final pg = PeopleSubcategorizer.byPlace(twoItems);
+    expect(pg.gpsPlaces.map((b) => b.label), ['Goa']);
+    expect(pg.folders.map((b) => b.label), ['Snapchat']);
+
+    // Date sub-groups
+    final months = PeopleSubcategorizer.byDate(twoItems, DateBucketMode.month);
+    expect(months.map((b) => b.label), ['December 2026']);
+    final tod = PeopleSubcategorizer.byDate(twoItems, DateBucketMode.timeOfDay);
+    expect(tod.map((b) => b.label), ['Golden Hour', 'Night']);
   });
 }

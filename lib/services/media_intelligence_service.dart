@@ -171,10 +171,12 @@ class MediaIntelligenceService {
   }
 
   /// Multi-pass offline Google ML Kit face detection engineered for Android OEM reliability:
-  /// - Pass 1: 1280px upright JPEG thumbnail (`ThumbnailOption`, aspect-preserved by Glide)
-  /// - Pass 2: Real device file (`entity.file` / `originFile`) for full-res detail & tiny faces
-  /// - Pass 3: `package:image` `bakeOrientation` + baseline JPEG re-encode (fixes HEIC/WebP/bad EXIF/OOM)
-  /// - Pass 4 (when [deepScan] is true): Tries 90°, 270°, and 180° rotations for sideways images lacking EXIF
+  /// - For **videos**: samples representative frames (`1s`, midpoint; 4 frames on [deepScan])
+  ///   via Glide `ThumbnailOption.frame` (microseconds, clamped to signed 32-bit max) and picks
+  ///   the frame with the highest detected face count.
+  /// - For **photos**: Pass 1 (960px upright JPEG thumbnail) -> Pass 2 (full-res file) ->
+  ///   Pass 3 (`bakeOrientation` baseline JPEG when native passes fail or during [deepScan]) ->
+  ///   Pass 4 (0°/90°/180°/270° rotation retries when [deepScan] is true).
   ///
   /// Errors are reported via [FaceDetectionResult.failed] instead of silently becoming 0 faces!
   Future<FaceDetectionResult> detectFaces(
@@ -182,7 +184,7 @@ class MediaIntelligenceService {
     bool deepScan = false,
   }) async {
     if (media.isVideo) {
-      return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
+      return _detectVideoFaces(media, deepScan: deepScan);
     }
 
     final tmpDir = await getTemporaryDirectory();
@@ -329,6 +331,94 @@ class MediaIntelligenceService {
         return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
       }
       return FaceDetectionResult.error(lastErr ?? 'Could not read image for face detection');
+    } catch (e) {
+      return FaceDetectionResult.error(e.toString());
+    } finally {
+      for (final f in createdTemps) {
+        try {
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Extracts representative video frames via Glide (`ThumbnailOption.frame` in microseconds)
+  /// and returns the frame with the highest detected face count (smiling tie-breaker).
+  Future<FaceDetectionResult> _detectVideoFaces(
+    GalleryMedia media, {
+    bool deepScan = false,
+  }) async {
+    final entity = media.assetEntity;
+    if (entity == null) {
+      return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
+    }
+
+    // Android photo_manager casts `frame` as signed 32-bit int microseconds (~35 min max)
+    const maxFrameUs = 2000000000;
+    final durUs = (media.durationSeconds > 0 ? media.durationSeconds * 1000000 : 1000000)
+        .clamp(0, maxFrameUs);
+
+    final candidateFramesUs = <int>[];
+    if (deepScan && media.durationSeconds >= 2) {
+      candidateFramesUs.addAll([
+        (durUs * 0.1).round().clamp(0, maxFrameUs),
+        (durUs * 0.35).round().clamp(0, maxFrameUs),
+        (durUs * 0.6).round().clamp(0, maxFrameUs),
+        (durUs * 0.82).round().clamp(0, maxFrameUs),
+      ]);
+    } else if (media.durationSeconds >= 3) {
+      // Skip frame 0 (often black fade-in) — try ~1s and midpoint
+      candidateFramesUs.add(1000000.clamp(0, durUs));
+      candidateFramesUs.add((durUs ~/ 2).clamp(0, maxFrameUs));
+    } else {
+      candidateFramesUs.add(0);
+    }
+
+    final tmpDir = await getTemporaryDirectory();
+    final createdTemps = <File>[];
+    FaceDetectionResult? best;
+    String? lastErr;
+
+    try {
+      for (final frameUs in candidateFramesUs.toSet()) {
+        try {
+          final bytes = await entity.thumbnailDataWithOption(
+            ThumbnailOption(
+              size: const ThumbnailSize(960, 960),
+              format: ThumbnailFormat.jpeg,
+              quality: 90,
+              frame: frameUs,
+            ),
+          );
+          if (bytes == null || bytes.isEmpty) continue;
+          final tf = File('${tmpDir.path}/dgallery_vface_${DateTime.now().microsecondsSinceEpoch}.jpg');
+          createdTemps.add(tf);
+          await tf.writeAsBytes(bytes, flush: true);
+
+          final input = InputImage.fromFilePath(tf.path);
+          final faces = await _faceDetector.processImage(input);
+          final dims = _readJpegSize(bytes);
+          final res = _facesToResult(
+            faces,
+            dims?.$1 ?? media.width,
+            dims?.$2 ?? media.height,
+          );
+
+          if (best == null ||
+              res.faceCount > best.faceCount ||
+              (res.faceCount == best.faceCount && res.hasSmilingFace && !best.hasSmilingFace)) {
+            best = res;
+          }
+          // In fast auto-scan, stop after finding faces on the first valid frame
+          if (!deepScan && best.faceCount > 0) return best;
+        } catch (e) {
+          lastErr = e.toString();
+          _resetDetector();
+        }
+      }
+
+      if (best != null) return best;
+      return FaceDetectionResult.error(lastErr ?? 'Could not extract video frame for face detection');
     } catch (e) {
       return FaceDetectionResult.error(e.toString());
     } finally {

@@ -183,11 +183,12 @@ class GalleryMedia {
 
   String get peopleGroupLabel {
     final c = faceCount;
+    final unit = isVideo ? 'Video' : 'Photo';
     if (c == null) return 'Not scanned';
     if (c == 0) return 'No People';
-    if (c == 1) return 'Single Photo';
-    if (c == 2) return 'Two-Person Photo';
-    return 'Group Photo ($c)';
+    if (c == 1) return 'Single $unit';
+    if (c == 2) return 'Two-Person $unit';
+    return 'Group $unit ($c)';
   }
 
   String get formattedDuration {

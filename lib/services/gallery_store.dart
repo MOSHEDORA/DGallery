@@ -43,7 +43,7 @@ class CitySummary {
 
 class GalleryStore extends ChangeNotifier {
   static const _storageKey = 'dgallery_device_overlays_v2';
-  static const _faceEngineVersion = 3;
+  static const _faceEngineVersion = 4;
   static const _maxAssetsPerAlbum = 400;
 
   PermissionState permissionState = PermissionState.loading;
@@ -438,7 +438,7 @@ class GalleryStore extends ChangeNotifier {
   Future<void> analyzeAllFaces({bool force = false}) async {
     if (isAnalyzingFaces) return;
     final targets = items.where((m) {
-      if (m.isVideo || m.trashed) return false;
+      if (m.trashed) return false;
       if (force) return true;
       final ov = _overlays[m.id];
       return ov == null || !ov.faceScanned;
@@ -490,10 +490,10 @@ class GalleryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Runs deep multi-angle (0°/90°/180°/270°) face detection on one photo.
+  /// Runs deep multi-angle (photos) or multi-frame (videos) face detection on one item.
   Future<FaceDetectionResult> rescanSinglePhotoFaces(String mediaId, {bool deepScan = true}) async {
     final m = mediaById(mediaId);
-    if (m == null || m.isVideo) {
+    if (m == null) {
       return const FaceDetectionResult(faceCount: 0, hasSmilingFace: false, boxes: []);
     }
     final result = await _intelligence.detectFaces(m, deepScan: deepScan);
@@ -516,10 +516,10 @@ class GalleryStore extends ChangeNotifier {
     return result;
   }
 
-  /// Lets users manually override a photo's Single / Two-Person / Group / No People classification.
+  /// Lets users manually override a photo or video's Single / Two-Person / Group / No People classification.
   void setManualFaceCount(String mediaId, int count) {
     final m = mediaById(mediaId);
-    if (m == null || m.isVideo) return;
+    if (m == null) return;
     final safe = count.clamp(0, 50);
     final ov = _overlayFor(m.id);
     ov.faceScanned = true;
@@ -788,7 +788,6 @@ class GalleryStore extends ChangeNotifier {
 
   List<GalleryMedia> itemsForPeopleGroup(PeopleGroupFilter g) {
     return activeItems.where((m) {
-      if (m.isVideo) return false;
       final c = m.faceCount;
       if (c == null) return false;
       switch (g) {
@@ -874,7 +873,6 @@ class GalleryStore extends ChangeNotifier {
     }
     if (f.peopleGroup != null) {
       list = list.where((m) {
-        if (m.isVideo) return false;
         final c = m.faceCount;
         if (c == null) return false;
         switch (f.peopleGroup!) {
@@ -1192,6 +1190,30 @@ class GalleryStore extends ChangeNotifier {
     _overlayFor(mediaId).personIds = List<String>.from(m.personIds);
     _persist();
     notifyListeners();
+  }
+
+  void assignPersonToMediaIds(List<String> mediaIds, String personId) {
+    final person = personById(personId);
+    if (person == null || mediaIds.isEmpty) return;
+    pushHistory('Tag "${person.name}" on ${mediaIds.length} photo(s)');
+    var changed = 0;
+    for (final id in mediaIds) {
+      final m = mediaById(id);
+      if (m == null) continue;
+      if (!m.personIds.contains(personId)) {
+        m.personIds.add(personId);
+        _overlayFor(id).personIds = List<String>.from(m.personIds);
+        if (person.coverAssetId == null && person.coverFilePath == null) {
+          person.coverAssetId = m.assetId;
+          person.coverFilePath = m.localFilePath;
+        }
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      _persist();
+      notifyListeners();
+    }
   }
 
   void toggleMediaInAlbum(String mediaId, String albId, bool include) {

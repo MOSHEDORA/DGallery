@@ -206,7 +206,6 @@ class AiAgentService {
 
     if (e.peopleGroup != null) {
       pool = pool.where((m) {
-        if (m.isVideo) return false;
         final c = m.faceCount;
         if (c == null) return false;
         switch (e.peopleGroup!) {

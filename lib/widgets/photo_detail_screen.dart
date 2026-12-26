@@ -131,79 +131,79 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Auto-detected face classification + deep multi-angle re-scan + manual override
-                  if (!m.isVideo) ...[
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Chip(
-                          avatar: const Icon(Icons.face_outlined, size: 16),
-                          label: Text(m.peopleGroupLabel),
+                  // Auto-detected face classification + deep multi-angle/multi-frame re-scan + manual override
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Chip(
+                        avatar: const Icon(Icons.face_outlined, size: 16),
+                        label: Text(m.peopleGroupLabel),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      if (m.hasSmilingFace)
+                        const Chip(
+                          avatar: Icon(Icons.sentiment_satisfied_alt, size: 16),
+                          label: Text('Smiling'),
                           visualDensity: VisualDensity.compact,
                         ),
-                        if (m.hasSmilingFace)
-                          const Chip(
-                            avatar: Icon(Icons.sentiment_satisfied_alt, size: 16),
-                            label: Text('Smiling'),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        ActionChip(
-                          avatar: const Icon(Icons.radar, size: 15),
-                          label: const Text('Deep Re-scan', style: TextStyle(fontSize: 12)),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () async {
-                            final res = await widget.store.rescanSinglePhotoFaces(m.id, deepScan: true);
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                behavior: SnackBarBehavior.floating,
-                                content: Text(
-                                  res.failed
-                                      ? 'Face scan failed: ${res.errorMessage ?? 'unreadable image'}'
-                                      : res.faceCount == 0
-                                          ? 'No faces detected even after 0°/90°/180°/270° scan.'
-                                          : 'Detected ${res.faceCount} face${res.faceCount == 1 ? '' : 's'}!',
-                                ),
+                      ActionChip(
+                        avatar: const Icon(Icons.radar, size: 15),
+                        label: Text(m.isVideo ? 'Deep Video Scan' : 'Deep Re-scan', style: const TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          final res = await widget.store.rescanSinglePhotoFaces(m.id, deepScan: true);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(
+                                res.failed
+                                    ? 'Face scan failed: ${res.errorMessage ?? 'unreadable media'}'
+                                    : res.faceCount == 0
+                                        ? (m.isVideo
+                                            ? 'No faces detected across sampled video frames.'
+                                            : 'No faces detected even after 0°/90°/180°/270° scan.')
+                                        : 'Detected ${res.faceCount} face${res.faceCount == 1 ? '' : 's'}!',
                               ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('No People', style: TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          selected: m.faceCount == 0,
-                          onSelected: (_) => widget.store.setManualFaceCount(m.id, 0),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Single (1)', style: TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          selected: m.faceCount == 1,
-                          onSelected: (_) => widget.store.setManualFaceCount(m.id, 1),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Two (2)', style: TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          selected: m.faceCount == 2,
-                          onSelected: (_) => widget.store.setManualFaceCount(m.id, 2),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Group (3+)', style: TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          selected: (m.faceCount ?? 0) >= 3,
-                          onSelected: (_) => widget.store.setManualFaceCount(m.id, 3),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('No People', style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        selected: m.faceCount == 0,
+                        onSelected: (_) => widget.store.setManualFaceCount(m.id, 0),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Single (1)', style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        selected: m.faceCount == 1,
+                        onSelected: (_) => widget.store.setManualFaceCount(m.id, 1),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Two (2)', style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        selected: m.faceCount == 2,
+                        onSelected: (_) => widget.store.setManualFaceCount(m.id, 2),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Group (3+)', style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        selected: (m.faceCount ?? 0) >= 3,
+                        onSelected: (_) => widget.store.setManualFaceCount(m.id, 3),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
 
                   // Location & Folder
                   Row(

@@ -7,6 +7,7 @@ import '../widgets/agent_sheet.dart';
 import '../widgets/photo_detail_screen.dart';
 import '../widgets/photo_image.dart';
 import '../widgets/world_map_card.dart';
+import 'people_group_detail_screen.dart';
 import 'studio_tab.dart';
 
 class DGalleryHomeScreen extends StatefulWidget {
@@ -340,7 +341,12 @@ class _DGalleryHomeScreenState extends State<DGalleryHomeScreen> {
                   index: store.currentTab,
                   children: [
                     _LibraryTab(store: store, onOpenMedia: _openMedia, onShowImport: _showImportSheet, onDeletePermanent: _confirmDeleteTrashFromDevice),
-                    _PeopleTab(store: store, onAddPerson: () => _showAddOrRenamePersonDialog(), onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p)),
+                    _PeopleTab(
+                      store: store,
+                      onAddPerson: () => _showAddOrRenamePersonDialog(),
+                      onRenamePerson: (p) => _showAddOrRenamePersonDialog(existing: p),
+                      onAskAgent: (prompt) => _openAgent(initialPrompt: prompt),
+                    ),
                     StudioTab(store: store),
                     _PlacesTab(store: store),
                     _AlbumsTab(store: store, onCreateAlbum: () => _showCreateAlbumDialog(), onSnack: _snack),
@@ -686,20 +692,21 @@ class _PeopleTab extends StatelessWidget {
   final GalleryStore store;
   final VoidCallback onAddPerson;
   final ValueChanged<PersonCluster> onRenamePerson;
+  final ValueChanged<String> onAskAgent;
 
-  const _PeopleTab({required this.store, required this.onAddPerson, required this.onRenamePerson});
+  const _PeopleTab({required this.store, required this.onAddPerson, required this.onRenamePerson, required this.onAskAgent});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final active = store.activeItems;
-    final scannedImages = active.where((m) => !m.isVideo && m.faceCount != null).length;
-    final totalImages = active.where((m) => !m.isVideo).length;
+    final scannedCount = active.where((m) => m.faceCount != null).length;
+    final totalCount = active.length;
 
     final groups = [
-      (PeopleGroupFilter.single, 'Single Photos', '1 person', Icons.person_outline),
-      (PeopleGroupFilter.twoPeople, 'Two-Person', '2 people together', Icons.people_outline),
-      (PeopleGroupFilter.group, 'Group Photos', '3 or more people', Icons.groups_outlined),
+      (PeopleGroupFilter.single, 'Single', '1 person · photos & videos', Icons.person_outline),
+      (PeopleGroupFilter.twoPeople, 'Two-Person', '2 people · photos & videos', Icons.people_outline),
+      (PeopleGroupFilter.group, 'Group (3+)', '3+ people · photos & videos', Icons.groups_outlined),
       (PeopleGroupFilter.allWithPeople, 'All With People', 'Any detected face', Icons.face_outlined),
       (PeopleGroupFilter.smiling, 'Smiling', 'Happy expressions', Icons.sentiment_satisfied_alt),
       (PeopleGroupFilter.noPeople, 'No People', 'Scenery, docs, objects', Icons.landscape_outlined),
@@ -726,7 +733,7 @@ class _PeopleTab extends StatelessWidget {
                       child: Text(
                         store.isAnalyzingFaces
                             ? 'Scanning faces… ${store.faceDone} / ${store.faceTotal}'
-                            : 'Accurate Face Detection ($scannedImages / $totalImages)',
+                            : 'Accurate Face Detection ($scannedCount / $totalCount)',
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                       ),
                     ),
@@ -739,14 +746,14 @@ class _PeopleTab extends StatelessWidget {
                     else
                       FilledButton.tonal(
                         style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                        onPressed: () => store.analyzeAllFaces(force: scannedImages >= totalImages && totalImages > 0),
-                        child: Text(scannedImages < totalImages ? 'Scan All' : 'Rescan', style: const TextStyle(fontSize: 12)),
+                        onPressed: () => store.analyzeAllFaces(force: scannedCount >= totalCount && totalCount > 0),
+                        child: Text(scannedCount < totalCount ? 'Scan All' : 'Rescan', style: const TextStyle(fontSize: 12)),
                       ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'On-device ML Kit Accurate mode (960px → Full Res) separates Single, Two-Person, Group, and Smiling photos offline.',
+                  'On-device ML Kit Accurate mode scans both photos & videos into Single, Two-Person, Group, and Smiling — tap any card to browse by Face, Place, or Date.',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 if (store.faceFailedCount > 0) ...[
@@ -773,7 +780,7 @@ class _PeopleTab extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       child: Text(
-                        'Skipped ${store.faceFailedCount} photo(s) (tap for details)${store.lastFaceError != null ? ': ${store.lastFaceError}' : ''}',
+                        'Skipped ${store.faceFailedCount} item(s) (tap for details)${store.lastFaceError != null ? ': ${store.lastFaceError}' : ''}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, color: scheme.error, decoration: TextDecoration.underline),
@@ -807,7 +814,16 @@ class _PeopleTab extends StatelessWidget {
             final matches = store.itemsForPeopleGroup(filterType);
             final cover = matches.isNotEmpty ? matches.first : null;
             return GestureDetector(
-              onTap: () => store.applyFilter(ActiveFilter(peopleGroup: filterType)),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PeopleGroupDetailScreen(
+                    store: store,
+                    group: filterType,
+                    onAskAgent: onAskAgent,
+                  ),
+                ),
+              ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
                 child: Stack(
