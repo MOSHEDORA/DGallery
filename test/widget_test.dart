@@ -7,6 +7,7 @@ import 'package:dgallery/services/face_recognition_service.dart';
 import 'package:dgallery/services/gallery_store.dart';
 import 'package:dgallery/services/local_llm_service.dart';
 import 'package:dgallery/services/people_subcategorizer.dart';
+import 'package:dgallery/services/smart_category_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -530,5 +531,130 @@ void main() {
 
     AiAgentService.execute(store, 'Group by person');
     expect(store.messages.last.text, contains('MobileFaceNet'));
+  });
+
+  test('v2.5 SmartCategoryClassifier detects Aadhaar, PAN, Passport, QR/UPI, Bills, Tickets & scenes', () async {
+    // 1. Aadhaar Card OCR
+    final aadhaar = SmartCategoryClassifier.classify(
+      ocrText: 'Government of India\nUnique Identification Authority of India\nDOB: 12/05/1995\n2345 6789 1234',
+    );
+    expect(aadhaar, containsAll(['aadhaar', 'id_card', 'document']));
+
+    // 2. PAN Card OCR
+    final pan = SmartCategoryClassifier.classify(
+      ocrText: 'INCOME TAX DEPARTMENT\nGOVT. OF INDIA\nPermanent Account Number\nABCDE1234F',
+    );
+    expect(pan, containsAll(['pan_card', 'id_card', 'document']));
+
+    // 3. Passport MRZ OCR
+    final passport = SmartCategoryClassifier.classify(
+      ocrText: 'REPUBLIC OF INDIA\nPASSPORT\nP<INDSHARMA<<RAHUL<<<<<<<<<<<<<',
+    );
+    expect(passport, containsAll(['passport', 'id_card', 'document']));
+
+    // 4. Driving Licence & Voter ID
+    expect(
+      SmartCategoryClassifier.classify(ocrText: 'Union of India Driving Licence DL No: TS09 20220012345 LMV'),
+      containsAll(['driving_license', 'id_card', 'document']),
+    );
+    expect(
+      SmartCategoryClassifier.classify(ocrText: 'Election Commission of India Elector Photo Identity Card'),
+      containsAll(['voter_id', 'id_card', 'document']),
+    );
+
+    // 5. QR & UPI Payment QR
+    final upiQr = SmartCategoryClassifier.classify(
+      ocrText: 'Scan and pay with any UPI app',
+      barcodes: const [DetectedBarcodeSignal(isQr: true, rawValue: 'upi://pay?pa=shop@upi&pn=Tea')],
+    );
+    expect(upiQr, containsAll(['qr_code', 'upi_payment']));
+
+    // 6. Tax Invoice / Bill & Ticket
+    final bill = SmartCategoryClassifier.classify(
+      ocrText: 'TAX INVOICE\nGSTIN: 36ABCDE1234F1Z5\nCGST 9%\nGrand Total ₹1,450.00',
+    );
+    expect(bill, containsAll(['bill_receipt', 'document']));
+    final ticket = SmartCategoryClassifier.classify(
+      ocrText: 'IRCTC E-Ticket\nPNR: 4512345678\nCoach B2 Seat 14',
+    );
+    expect(ticket, containsAll(['ticket_pass', 'document']));
+
+    // 7. Visual Scenes via ML Kit Image Labeling
+    final scenes = SmartCategoryClassifier.classify(
+      ocrText: '',
+      labels: const [
+        DetectedLabelSignal(label: 'Food', confidence: 0.91),
+        DetectedLabelSignal(label: 'Coffee', confidence: 0.85),
+        DetectedLabelSignal(label: 'Dog', confidence: 0.42), // below threshold!
+      ],
+    );
+    expect(scenes, ['food']);
+
+    // 8. Store integration, filtering, search, and AI Agent commands
+    final store = GalleryStore();
+    await store.init(autoScan: false);
+    store.items = [
+      GalleryMedia(
+        id: 'sc1',
+        title: 'ID Front',
+        kind: MediaKind.image,
+        aspectRatio: 1.5,
+        date: DateTime(2026, 12, 20),
+        timeOfDay: 'Midday',
+        season: 'Winter',
+        orientation: 'Landscape',
+        deviceAlbum: 'Documents',
+        place: MediaPlace(hasLocation: false, label: 'Documents'),
+        category: 'Document',
+        width: 1200,
+        height: 800,
+        smartScanned: true,
+        smartCategories: ['aadhaar', 'id_card', 'document'],
+      ),
+      GalleryMedia(
+        id: 'sc2',
+        title: 'Shop QR',
+        kind: MediaKind.image,
+        aspectRatio: 1.0,
+        date: DateTime(2026, 12, 21),
+        timeOfDay: 'Morning',
+        season: 'Winter',
+        orientation: 'Square',
+        deviceAlbum: 'Camera',
+        place: MediaPlace(hasLocation: false, label: 'Camera'),
+        category: 'Camera',
+        width: 1000,
+        height: 1000,
+        smartScanned: true,
+        smartCategories: ['qr_code', 'upi_payment'],
+      ),
+    ];
+
+    expect(store.smartCategorySummaries.map((s) => s.meta.id).toSet(),
+        {'aadhaar', 'id_card', 'document', 'qr_code', 'upi_payment'});
+
+    store.applyFilter(const ActiveFilter(smartCategory: 'aadhaar'));
+    expect(store.filteredItems.map((m) => m.id).toList(), ['sc1']);
+
+    store.clearFilters();
+    store.setSearch('aadhaar');
+    expect(store.filteredItems.map((m) => m.id).toList(), ['sc1']);
+
+    store.clearFilters();
+    AiAgentService.execute(store, 'Show QR codes');
+    expect(store.filter.mediaIds, ['sc2']);
+
+    AiAgentService.execute(store, 'Show my adhar');
+    expect(store.filter.mediaIds, ['sc1']);
+
+    store.toggleSmartCategoryOnMedia('sc2', 'food', true);
+    expect(store.mediaById('sc2')?.smartCategories, contains('food'));
+
+    // Ensure 'categorize by person' still hits person clustering (not OCR scan)
+    AiAgentService.execute(store, 'Categorize by person');
+    expect(store.messages.last.text, contains('MobileFaceNet'));
+
+    AiAgentService.execute(store, 'Categorize my photos');
+    expect(store.messages.last.text, contains('QR Codes'));
   });
 }

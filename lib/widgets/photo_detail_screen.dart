@@ -6,6 +6,7 @@ import '../models/studio_models.dart';
 import '../screens/photo_editor_screen.dart';
 import '../screens/video_editor_screen.dart';
 import '../services/gallery_store.dart';
+import '../services/smart_category_service.dart';
 import 'photo_image.dart';
 
 class PhotoDetailScreen extends StatefulWidget {
@@ -170,6 +171,80 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                             ),
                           );
                         },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Auto-detected smart content categories (Aadhaar, PAN, QR, Bills, Scenes)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final cid in m.smartCategories)
+                        Builder(builder: (_) {
+                          final meta = SmartCategoryCatalog.byId(cid);
+                          return InputChip(
+                            avatar: Icon(meta?.icon ?? Icons.label_outline, size: 15, color: meta?.color),
+                            label: Text(meta?.shortLabel ?? cid, style: const TextStyle(fontSize: 11.5)),
+                            visualDensity: VisualDensity.compact,
+                            onDeleted: () => widget.store.toggleSmartCategoryOnMedia(m.id, cid, false),
+                          );
+                        }),
+                      ActionChip(
+                        avatar: const Icon(Icons.auto_awesome_mosaic_outlined, size: 15),
+                        label: Text(m.smartScanned ? 'Re-scan Category' : 'Scan Category', style: const TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          final res = await widget.store.rescanSingleSmartCategory(m.id);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(
+                                res.failed
+                                    ? 'Category scan failed: ${res.errorMessage ?? 'unreadable media'}'
+                                    : res.categories.isEmpty
+                                        ? 'No specific smart categories detected.'
+                                        : 'Categories: ${res.categories.map(SmartCategoryCatalog.shortLabelFor).join(', ')}',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.add_circle_outline, size: 15),
+                        label: const Text('Category', style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          showDragHandle: true,
+                          builder: (ctx) => SafeArea(
+                            child: ListView(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                              children: [
+                                Text('Assign Smart Categories', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final meta in SmartCategoryCatalog.all)
+                                      FilterChip(
+                                        avatar: Icon(meta.icon, size: 16, color: meta.color),
+                                        label: Text(meta.shortLabel),
+                                        selected: m.smartCategories.contains(meta.id),
+                                        onSelected: (sel) {
+                                          widget.store.toggleSmartCategoryOnMedia(m.id, meta.id, sel);
+                                          Navigator.pop(ctx);
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),

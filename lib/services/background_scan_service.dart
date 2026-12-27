@@ -12,6 +12,7 @@ import '../models/gallery_models.dart';
 import 'face_recognition_service.dart';
 import 'gallery_store.dart';
 import 'media_intelligence_service.dart';
+import 'smart_category_service.dart';
 
 const _kPeriodicUniqueName = 'dgallery_bg_periodic_scan';
 const _kOneOffUniqueName = 'dgallery_bg_once_scan';
@@ -114,6 +115,7 @@ Future<void> _runHeadlessBatch({
 
   final intel = MediaIntelligenceService();
   final faceRec = FaceRecognitionService();
+  final smartScanner = SmartCategoryScanner();
   await faceRec.loadCache();
   final rawGc = root['geocodeCache'] as Map<String, dynamic>?;
   if (rawGc != null) intel.loadGeocodeCache(rawGc);
@@ -165,8 +167,9 @@ Future<void> _runHeadlessBatch({
             (ov.faceCount ?? 0) > 0 &&
             ov.detectedFaces.isNotEmpty &&
             !ov.embeddingsChecked;
+        final needsSmart = ov == null || !ov.smartScanned;
         final needsGps = ov == null || !ov.locationChecked;
-        if (needsFaces || needsEmbed || needsGps) {
+        if (needsFaces || needsEmbed || needsSmart || needsGps) {
           targets.add(entity);
           if (targets.length >= batchSize) break;
         }
@@ -294,6 +297,18 @@ Future<void> _runHeadlessBatch({
         }
       }
 
+      if (!ov.smartScanned && !_bgStopRequested) {
+        final smartRes = await smartScanner.analyzeMedia(
+          media,
+          videoFrameUs: ov.bestVideoFrameUs,
+        );
+        if (!smartRes.failed) {
+          ov.smartScanned = true;
+          ov.smartCategories = smartRes.categories;
+          dirty = true;
+        }
+      }
+
       if (!ov.locationChecked && !_bgStopRequested) {
         final loc = await intel.extractLocation(media);
         ov.locationChecked = true;
@@ -333,6 +348,7 @@ Future<void> _runHeadlessBatch({
   } finally {
     intel.dispose();
     faceRec.dispose();
+    smartScanner.dispose();
   }
 }
 

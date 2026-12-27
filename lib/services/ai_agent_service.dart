@@ -14,6 +14,7 @@ class _ParsedEntities {
   final List<String> categories = [];
   final List<String> orientations = [];
   final List<String> tags = [];
+  final List<String> smartCategories = [];
   final List<String> matchedIds = [];
   MediaKind? onlyKind;
   bool longVideoOnly = false;
@@ -36,6 +37,7 @@ class _ParsedEntities {
       categories.isNotEmpty ||
       orientations.isNotEmpty ||
       tags.isNotEmpty ||
+      smartCategories.isNotEmpty ||
       matchedIds.isNotEmpty ||
       onlyKind != null ||
       longVideoOnly ||
@@ -48,18 +50,17 @@ class _ParsedEntities {
 
 class AiAgentService {
   static const List<String> suggestedPrompts = [
+    'Categorize my photos',
+    'Show Aadhaar cards',
+    'Show QR codes',
+    'Show bills and receipts',
     'Group by person',
     'Show single photos',
     'Show two person photos',
     'Show group photos',
-    'Show smiling photos',
     'Summarize my gallery',
-    'Open local AI models',
-    'Suggest a reel caption',
     'Show GPS photos',
     'Show videos',
-    'Scan faces',
-    'Scan locations',
   ];
 
   static String _uid() => 'm_${DateTime.now().microsecondsSinceEpoch}';
@@ -125,13 +126,43 @@ class AiAgentService {
       if (n.length >= 3 && q.contains(n)) e.deviceAlbums.add(alb.name);
     }
 
-    // Categories
+    // Smart auto-detected content categories (IDs, QR, UPI, bills, scenes)
+    if (RegExp(r'\b(aadha?rs?|adhars?|uidai)\b').hasMatch(q)) e.smartCategories.add('aadhaar');
+    if (RegExp(r'\b(pan\s*cards?|pancards?|e-pan)\b').hasMatch(q)) e.smartCategories.add('pan_card');
+    if (RegExp(r'\bpassports?\b').hasMatch(q)) e.smartCategories.add('passport');
+    if (RegExp(r'\b(driving\s*licen[cs]es?|dl\s*cards?|driver.?s\s*licen[cs]e)\b').hasMatch(q)) {
+      e.smartCategories.add('driving_license');
+    }
+    if (RegExp(r'\b(voter\s*ids?|epic\s*cards?)\b').hasMatch(q)) e.smartCategories.add('voter_id');
+    if (RegExp(r'\b(id\s*cards?|identity\s*cards?)\b').hasMatch(q)) e.smartCategories.add('id_card');
+    if (RegExp(r'\b(qr\s*codes?|qrs?|qrcodes?)\b').hasMatch(q)) e.smartCategories.add('qr_code');
+    if (RegExp(r'\b(upi|phonepe|gpay|google\s*pay|paytm|payments?)\b').hasMatch(q)) e.smartCategories.add('upi_payment');
+    if (RegExp(r'\bbarcodes?\b').hasMatch(q)) e.smartCategories.add('barcode');
+    if (RegExp(r'\b(bills?|receipts?|invoices?)\b').hasMatch(q)) e.smartCategories.add('bill_receipt');
+    if (RegExp(r'\b(tickets?|boarding\s*pass|irctc|pnr)\b').hasMatch(q)) e.smartCategories.add('ticket_pass');
+    if (RegExp(r'\b(certificates?|marksheets?|forms?)\b').hasMatch(q)) e.smartCategories.add('certificate');
+    if (RegExp(r'\b(business\s*cards?|visiting\s*cards?)\b').hasMatch(q)) e.smartCategories.add('business_card');
+    if (RegExp(r'\b(notes?|whiteboards?)\b').hasMatch(q)) e.smartCategories.add('notes_text');
+    if (RegExp(r'\b(documents?|docs?|scans?|papers?)\b').hasMatch(q)) e.smartCategories.add('document');
+    if (RegExp(r'\b(food|meals?|dishes?|coffee|cakes?|drinks?)\b').hasMatch(q)) e.smartCategories.add('food');
+    if (RegExp(r'\b(pets?|dogs?|cats?|animals?)\b').hasMatch(q)) e.smartCategories.add('pets_animals');
+    if (RegExp(r'\b(nature|mountains?|beaches?|sunsets?|landscapes?)\b').hasMatch(q)) e.smartCategories.add('nature');
+    if (RegExp(r'\b(flowers?|plants?)\b').hasMatch(q)) e.smartCategories.add('flowers_plants');
+    if (RegExp(r'\b(vehicles?|cars?|bikes?|motorcycles?)\b').hasMatch(q)) e.smartCategories.add('vehicles');
+    if (RegExp(r'\b(celebrations?|weddings?|parties?|birthdays?|festivals?)\b').hasMatch(q)) {
+      e.smartCategories.add('celebration');
+    }
+    if (RegExp(r'\b(buildings?|temples?|monuments?|architecture)\b').hasMatch(q)) e.smartCategories.add('architecture');
+    if (RegExp(r'\b(fashion|sarees?|dresses?|outfits?)\b').hasMatch(q)) e.smartCategories.add('fashion');
+    if (RegExp(r'\b(sports?|cricket|gym|fitness)\b').hasMatch(q)) e.smartCategories.add('sports');
+    if (RegExp(r'\b(tech|gadgets?|laptops?|electronics?)\b').hasMatch(q)) e.smartCategories.add('electronics');
+
+    // Folder-based categories
     if (RegExp(r'\bscreenshots?\b').hasMatch(q)) e.categories.add('Screenshot');
     if (RegExp(r'\bcamera\b').hasMatch(q)) e.categories.add('Camera');
     if (RegExp(r'\bwhatsapp\b').hasMatch(q)) e.categories.add('WhatsApp');
     if (RegExp(r'\bdownloads?\b').hasMatch(q)) e.categories.add('Download');
     if (RegExp(r'\brecordings?\b').hasMatch(q)) e.categories.add('Recording');
-    if (RegExp(r'\b(documents?|receipts?|scans?)\b').hasMatch(q)) e.categories.add('Document');
 
     // Time of day
     if (RegExp(r'\b(golden hour|sunset|dusk|evening)\b').hasMatch(q)) e.timesOfDay.add('Golden Hour');
@@ -238,6 +269,11 @@ class AiAgentService {
       pool = pool.where((m) => e.deviceAlbums.any((a) => m.deviceAlbum == a || m.deviceAlbums.contains(a))).toList();
     }
     if (e.categories.isNotEmpty) pool = pool.where((m) => e.categories.contains(m.category)).toList();
+    if (e.smartCategories.isNotEmpty) {
+      pool = pool
+          .where((m) => e.smartCategories.every((sc) => m.smartCategories.contains(sc)))
+          .toList();
+    }
     if (e.timesOfDay.isNotEmpty) pool = pool.where((m) => e.timesOfDay.contains(m.timeOfDay)).toList();
     if (e.seasons.isNotEmpty) pool = pool.where((m) => e.seasons.contains(m.season)).toList();
     if (e.years.isNotEmpty) pool = pool.where((m) => e.years.contains(m.date.year.toString())).toList();
@@ -268,7 +304,7 @@ class AiAgentService {
       return;
     }
 
-    // 2. Group by person / Scan faces / Scan locations / Rescan device
+    // 2. Group by person / Smart Categories / Scan faces / Scan locations / Rescan device
     if (RegExp(r'\b(group|categorize|categorise|cluster|sort|organize|organise)\s+(?:all\s+|my\s+)?(?:by\s+)?(person|persons|people|faces?)\b').hasMatch(q)) {
       store.autoGroupByPerson(force: false);
       store.addMessage(AgentMessage(
@@ -276,6 +312,15 @@ class AiAgentService {
         isUser: false,
         text: 'Grouping your photos & videos **by person** using offline **MobileFaceNet** face embeddings…\n\nOnce grouped, you can rename **Person 1** → *Mom*, merge duplicates, or tap any person to browse by **Together With**, **Places**, or **Dates**.',
         actions: const [AgentActionChip(label: 'Open People', type: 'tab', payload: 1)],
+      ));
+      return;
+    }
+    if (RegExp(r'\b(categorize|categorise|scan\s+(?:my\s+)?(?:documents?|docs?|qr|aadha?rs?|adhars?|bills?|receipts?|categories))\b').hasMatch(q)) {
+      store.analyzeSmartCategories(force: false);
+      store.addMessage(AgentMessage(
+        id: _uid(),
+        isUser: false,
+        text: 'Scanning your photos offline to auto-detect **QR Codes**, **UPI Payments**, **Aadhaar Cards**, **PAN Cards**, **Passports**, **Driving Licences**, **Bills & Receipts**, **Tickets**, **Documents**, **Food**, **Pets**, **Nature**, and more…\n\n*Privacy: raw OCR text & QR payloads are never saved — only category labels.*',
       ));
       return;
     }
@@ -504,17 +549,22 @@ class AiAgentService {
       final smile = store.itemsForPeopleGroup(PeopleGroupFilter.smiling).length;
       final gpsCount = active.where((m) => m.place.hasLocation).length;
       final cities = store.citySummaries.take(4).map((c) => '${c.city} (${c.count})').join(', ');
+      final topSmart = store.smartCategorySummaries
+          .take(5)
+          .map((s) => '${s.meta.shortLabel} (${s.count})')
+          .join(', ');
       store.addMessage(AgentMessage(
         id: _uid(),
         isUser: false,
         text: '**Device Library Summary**\n'
             '• **${active.length}** total (**$imgCount** photos, **${vidItems.length}** videos · ${GalleryStore.formatTotalDuration(totalVidSec)})\n'
             '• **People**: $solo Single · $duo Two-Person · $grp Group · $smile Smiling\n'
+            '• **Smart Categories**: ${topSmart.isNotEmpty ? topSmart : 'Not scanned yet'}\n'
             '• **Locations**: $gpsCount GPS-tagged${cities.isNotEmpty ? ' ($cities)' : ''}\n'
-            '• **Custom albums**: ${store.albums.length} · **Labeled people**: ${store.people.length}',
+            '• **Custom albums**: ${store.albums.length} · **People**: ${store.visiblePeople.length}',
         actions: const [
+          AgentActionChip(label: 'Categorize photos', type: 'prompt', payload: 'Categorize my photos'),
           AgentActionChip(label: 'Single photos', type: 'prompt', payload: 'Show single photos'),
-          AgentActionChip(label: 'Group photos', type: 'prompt', payload: 'Show group photos'),
         ],
       ));
       return;

@@ -186,6 +186,10 @@ class GalleryMedia {
   bool hasSmilingFace;
   List<DetectedFaceBox> detectedFaces;
 
+  // On-device ML Kit OCR / QR / Image Labeling smart categories
+  bool smartScanned;
+  List<String> smartCategories;
+
   GalleryMedia({
     required this.id,
     this.assetId,
@@ -214,9 +218,12 @@ class GalleryMedia {
     this.faceCount,
     this.hasSmilingFace = false,
     List<DetectedFaceBox>? detectedFaces,
+    this.smartScanned = false,
+    List<String>? smartCategories,
   })  : personIds = personIds ?? [],
         tags = tags ?? [],
-        detectedFaces = detectedFaces ?? [];
+        detectedFaces = detectedFaces ?? [],
+        smartCategories = smartCategories ?? [];
 
   bool get isVideo => kind == MediaKind.video;
 
@@ -287,6 +294,10 @@ class MediaOverlay {
   int? bestVideoFrameUs;
   bool embeddingsChecked;
 
+  // Cached ML Kit OCR / QR / Image Labeling smart categories
+  bool smartScanned;
+  List<String> smartCategories;
+
   // Cached real GPS / reverse-geocoded or manually set location
   bool locationChecked;
   double? lat;
@@ -308,6 +319,8 @@ class MediaOverlay {
     List<DetectedFaceBox>? detectedFaces,
     this.bestVideoFrameUs,
     this.embeddingsChecked = false,
+    this.smartScanned = false,
+    List<String>? smartCategories,
     this.locationChecked = false,
     this.lat,
     this.lng,
@@ -316,7 +329,8 @@ class MediaOverlay {
     this.country,
   })  : tags = tags ?? [],
         personIds = personIds ?? [],
-        detectedFaces = detectedFaces ?? [];
+        detectedFaces = detectedFaces ?? [],
+        smartCategories = smartCategories ?? [];
 
   bool get isDefault =>
       customTitle == null &&
@@ -327,6 +341,8 @@ class MediaOverlay {
       personIds.isEmpty &&
       !faceScanned &&
       !embeddingsChecked &&
+      !smartScanned &&
+      smartCategories.isEmpty &&
       !locationChecked &&
       city == null;
 
@@ -343,6 +359,8 @@ class MediaOverlay {
         'detectedFaces': detectedFaces.map((f) => f.toJson()).toList(),
         if (bestVideoFrameUs != null) 'bestVideoFrameUs': bestVideoFrameUs,
         if (embeddingsChecked) 'embeddingsChecked': true,
+        if (smartScanned) 'smartScanned': true,
+        if (smartCategories.isNotEmpty) 'smartCategories': smartCategories,
         'locationChecked': locationChecked,
         'lat': lat,
         'lng': lng,
@@ -366,6 +384,8 @@ class MediaOverlay {
             .toList(),
         bestVideoFrameUs: (j['bestVideoFrameUs'] as num?)?.toInt(),
         embeddingsChecked: j['embeddingsChecked'] as bool? ?? false,
+        smartScanned: j['smartScanned'] as bool? ?? false,
+        smartCategories: List<String>.from(j['smartCategories'] as List? ?? const []),
         locationChecked: j['locationChecked'] as bool? ?? false,
         lat: (j['lat'] as num?)?.toDouble(),
         lng: (j['lng'] as num?)?.toDouble(),
@@ -390,6 +410,7 @@ class ActiveFilter {
   final String? year;
   final String? monthLabel;
   final String? category;
+  final String? smartCategory;
   final String? orientation;
   final String? tag;
   final bool? gpsOnly;
@@ -408,6 +429,7 @@ class ActiveFilter {
     this.year,
     this.monthLabel,
     this.category,
+    this.smartCategory,
     this.orientation,
     this.tag,
     this.gpsOnly,
@@ -427,6 +449,7 @@ class ActiveFilter {
       year == null &&
       monthLabel == null &&
       category == null &&
+      smartCategory == null &&
       orientation == null &&
       tag == null &&
       gpsOnly == null &&
@@ -447,6 +470,7 @@ class ActiveFilter {
           year == other.year &&
           monthLabel == other.monthLabel &&
           category == other.category &&
+          smartCategory == other.smartCategory &&
           orientation == other.orientation &&
           tag == other.tag &&
           gpsOnly == other.gpsOnly &&
@@ -465,6 +489,7 @@ class ActiveFilter {
         year,
         monthLabel,
         category,
+        smartCategory,
         orientation,
         tag,
         gpsOnly,

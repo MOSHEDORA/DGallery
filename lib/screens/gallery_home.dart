@@ -5,6 +5,7 @@ import '../models/gallery_models.dart';
 import '../services/face_recognition_service.dart';
 import '../services/gallery_store.dart';
 import '../services/people_subcategorizer.dart';
+import '../services/smart_category_service.dart';
 import '../widgets/agent_sheet.dart';
 import '../widgets/background_scan_sheet.dart';
 import '../widgets/face_avatar.dart';
@@ -13,6 +14,7 @@ import '../widgets/photo_image.dart';
 import '../widgets/world_map_card.dart';
 import 'people_group_detail_screen.dart';
 import 'person_detail_screen.dart';
+import 'smart_categories_screen.dart';
 import 'studio_tab.dart';
 
 class DGalleryHomeScreen extends StatefulWidget {
@@ -476,6 +478,7 @@ class _LibraryTab extends StatelessWidget {
     if (f.season != null) list.add('Season: ${f.season}');
     if (f.year != null) list.add('Year: ${f.year}');
     if (f.category != null) list.add(f.category!);
+    if (f.smartCategory != null) list.add(SmartCategoryCatalog.labelFor(f.smartCategory!));
     if (f.orientation != null) list.add(f.orientation!);
     if (f.tag != null) list.add('#${f.tag}');
     if (f.gpsOnly == true) list.add('GPS-tagged');
@@ -494,6 +497,7 @@ class _LibraryTab extends StatelessWidget {
     final totalActive = store.activeItems.length;
     final totalVideos = store.activeItems.where((m) => m.isVideo).length;
     final totalPhotos = totalActive - totalVideos;
+    final smartSummaries = store.smartCategorySummaries;
 
     if (store.isScanning && store.items.isEmpty) {
       return Center(
@@ -511,7 +515,7 @@ class _LibraryTab extends StatelessWidget {
     return Column(
       children: [
         // Live background AI scan banner
-        if (store.isAnalyzingFaces || store.isResolvingLocations)
+        if (store.isAnalyzingFaces || store.isResolvingLocations || store.isScanningCategories)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -522,9 +526,11 @@ class _LibraryTab extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    store.isResolvingLocations
-                        ? 'Resolving photo GPS locations… ${store.locDone}/${store.locTotal}'
-                        : 'Categorizing faces (Solo / Duo / Group)… ${store.faceDone}/${store.faceTotal}',
+                    store.isScanningCategories
+                        ? 'Categorizing QR, Docs, Aadhaar & scenes… ${store.smartDone}/${store.smartTotal}'
+                        : store.isResolvingLocations
+                            ? 'Resolving photo GPS locations… ${store.locDone}/${store.locTotal}'
+                            : 'Categorizing faces (Solo / Duo / Group)… ${store.faceDone}/${store.faceTotal}',
                     style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer),
                   ),
                 ),
@@ -544,6 +550,26 @@ class _LibraryTab extends StatelessWidget {
                   ChoiceChip(label: Text('Photos ($totalPhotos)'), selected: store.mediaTypeFilter == MediaTypeFilter.photos, onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.photos)),
                   const SizedBox(width: 8),
                   ChoiceChip(label: Text('Videos ($totalVideos)'), selected: store.mediaTypeFilter == MediaTypeFilter.videos, onSelected: (_) => store.setMediaTypeFilter(MediaTypeFilter.videos)),
+                  const SizedBox(width: 10),
+                  ActionChip(
+                    avatar: const Icon(Icons.auto_awesome_mosaic_outlined, size: 16),
+                    label: Text(smartSummaries.isEmpty ? 'Auto-Categorize' : 'Smart (${smartSummaries.length})'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => SmartCategoriesScreen(store: store)),
+                    ),
+                  ),
+                  for (final s in smartSummaries.take(8)) ...[
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      avatar: Icon(s.meta.icon, size: 15, color: store.filter.smartCategory == s.meta.id ? scheme.onPrimaryContainer : s.meta.color),
+                      label: Text('${s.meta.shortLabel} (${s.count})'),
+                      selected: store.filter.smartCategory == s.meta.id,
+                      onSelected: (sel) => store.applyFilter(
+                        sel ? ActiveFilter(smartCategory: s.meta.id) : const ActiveFilter(),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1427,6 +1453,7 @@ class _ExploreTab extends StatelessWidget {
     final tags = _count(active, (m) => m.tags);
     final cities = store.citySummaries;
 
+    final smart = store.smartCategorySummaries;
     final solo = store.itemsForPeopleGroup(PeopleGroupFilter.single).length;
     final duo = store.itemsForPeopleGroup(PeopleGroupFilter.twoPeople).length;
     final grp = store.itemsForPeopleGroup(PeopleGroupFilter.group).length;
@@ -1435,6 +1462,48 @@ class _ExploreTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 36),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Smart Categories', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  TextButton(
+                    onPressed: () {
+                      onPicked?.call();
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => SmartCategoriesScreen(store: store)),
+                      );
+                    },
+                    child: Text(smart.isEmpty ? 'Scan Now' : 'View All'),
+                  ),
+                ],
+              ),
+              if (smart.isEmpty)
+                Text(
+                  'Tap "Scan Now" to detect Aadhaar, PAN, Passports, QR codes, UPI payments, Bills, Tickets, Food, Pets & Nature offline.',
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in smart)
+                      ActionChip(
+                        avatar: Icon(s.meta.icon, size: 15, color: s.meta.color),
+                        label: Text('${s.meta.shortLabel} · ${s.count}'),
+                        onPressed: () => _pick(ActiveFilter(smartCategory: s.meta.id)),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.only(bottom: 18),
           child: Column(
@@ -1517,6 +1586,7 @@ class _AlbumsTab extends StatelessWidget {
     final favCount = store.activeItems.where((m) => m.favorite).length;
     final archCount = store.items.where((m) => m.archived && !m.trashed).length;
     final trashCount = store.items.where((m) => m.trashed).length;
+    final smart = store.smartCategorySummaries;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
@@ -1530,7 +1600,41 @@ class _AlbumsTab extends StatelessWidget {
             _ShortcutCard(icon: Icons.delete_outline, label: 'Trash', count: trashCount, onTap: () => store.openSection(LibrarySection.trash)),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
+        Card(
+          elevation: 0,
+          color: scheme.primaryContainer.withValues(alpha: 0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: scheme.primary.withValues(alpha: 0.25)),
+          ),
+          child: ListTile(
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(12)),
+              child: Icon(Icons.auto_awesome_mosaic_outlined, color: scheme.onPrimary, size: 21),
+            ),
+            title: Text(
+              smart.isEmpty ? 'Smart Categories' : 'Smart Categories (${smart.length} found)',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            subtitle: Text(
+              smart.isEmpty
+                  ? 'Auto-detect Aadhaar, PAN, QR Codes, UPI, Bills, Tickets & scenes'
+                  : smart.take(4).map((s) => '${s.meta.shortLabel} (${s.count})').join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => SmartCategoriesScreen(store: store)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [

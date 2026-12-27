@@ -2,6 +2,12 @@
 # NullPointerException: Object.getClass() on null object reference)
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_face.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_bundled_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode_bundled.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_label.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_label_common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_common.** { *; }
 -keep class com.google.android.gms.vision.** { *; }
@@ -9,6 +15,9 @@
 -keep class com.google.android.gms.dynamite.** { *; }
 -keep class com.google.android.odml.** { *; }
 -keep class com.google_mlkit_face_detection.** { *; }
+-keep class com.google_mlkit_text_recognition.** { *; }
+-keep class com.google_mlkit_barcode_scanning.** { *; }
+-keep class com.google_mlkit_image_labeling.** { *; }
 -keep class com.google_mlkit_commons.** { *; }
 -keepclassmembers class * {
     @com.google.mlkit.** <methods>;

@@ -11,6 +11,19 @@ import 'background_scan_service.dart';
 import 'face_recognition_service.dart';
 import 'local_llm_service.dart';
 import 'media_intelligence_service.dart';
+import 'smart_category_service.dart';
+
+class SmartCategorySummary {
+  final SmartCategoryMeta meta;
+  final int count;
+  final GalleryMedia cover;
+
+  const SmartCategorySummary({
+    required this.meta,
+    required this.count,
+    required this.cover,
+  });
+}
 
 class _OverlaySnapshot {
   final String label;
@@ -66,6 +79,13 @@ class GalleryStore extends ChangeNotifier {
   String? lastClusterError;
   double personMatchThreshold = FaceClusterEngine.balancedThreshold;
 
+  // Live smart content categorization progress (QR, Aadhaar, Docs, Bills, Scenes)
+  bool isScanningCategories = false;
+  int smartDone = 0;
+  int smartTotal = 0;
+  int smartFailedCount = 0;
+  String? lastSmartError;
+
   bool isResolvingLocations = false;
   int locDone = 0;
   int locTotal = 0;
@@ -73,9 +93,11 @@ class GalleryStore extends ChangeNotifier {
   bool _analysisCancelRequested = false;
   bool _stopFacesRequested = false;
   bool _stopClusterRequested = false;
+  bool _stopSmartRequested = false;
 
   final MediaIntelligenceService _intelligence = MediaIntelligenceService();
   final FaceRecognitionService faceRec = FaceRecognitionService();
+  final SmartCategoryScanner _smartScanner = SmartCategoryScanner();
   final LocalLlmService llm = LocalLlmService();
   final BackgroundScanService bgScan = BackgroundScanService();
 
@@ -146,8 +168,10 @@ class GalleryStore extends ChangeNotifier {
   void dispose() {
     _analysisCancelRequested = true;
     _stopClusterRequested = true;
+    _stopSmartRequested = true;
     _intelligence.dispose();
     faceRec.dispose();
+    _smartScanner.dispose();
     llm.dispose();
     bgScan.dispose();
     super.dispose();
@@ -233,6 +257,10 @@ class GalleryStore extends ChangeNotifier {
           m.hasSmilingFace = ov.hasSmilingFace;
           m.detectedFaces = List<DetectedFaceBox>.from(ov.detectedFaces);
         }
+        m.smartScanned = ov.smartScanned;
+        m.smartCategories
+          ..clear()
+          ..addAll(ov.smartCategories);
         if (ov.lat != null && ov.lng != null) {
           m.place.hasLocation = true;
           m.place.lat = ov.lat;
@@ -391,6 +419,8 @@ class GalleryStore extends ChangeNotifier {
           faceCount: (ov?.faceScanned ?? false) ? ov!.faceCount : null,
           hasSmilingFace: ov?.hasSmilingFace ?? false,
           detectedFaces: ov != null ? List<DetectedFaceBox>.from(ov.detectedFaces) : [],
+          smartScanned: ov?.smartScanned ?? false,
+          smartCategories: ov != null ? List<String>.from(ov.smartCategories) : [],
         ));
       });
 
@@ -407,6 +437,7 @@ class GalleryStore extends ChangeNotifier {
       // Start face detection immediately in parallel so slow/offline GPS lookup never stalls it!
       Future.microtask(() => analyzeAllFaces());
       Future.microtask(() => resolveAllLocations());
+      Future.microtask(() => analyzeSmartCategories());
     }
   }
 
@@ -417,6 +448,106 @@ class GalleryStore extends ChangeNotifier {
 
   void stopPersonClustering() {
     _stopClusterRequested = true;
+  }
+
+  void stopSmartCategoryScan() {
+    _stopSmartRequested = true;
+  }
+
+  /// Runs 100% offline ML Kit OCR, QR/Barcode scanning, and scene labeling across
+  /// photos & videos to auto-categorize Aadhaar, PAN, Passports, Driving Licences,
+  /// QR Codes, UPI Payments, Bills & Receipts, Tickets, Documents, Food, Pets, etc.
+  /// Raw OCR text and QR payloads are NEVER persisted.
+  Future<void> analyzeSmartCategories({bool force = false}) async {
+    if (isScanningCategories) return;
+    final targets = items.where((m) {
+      if (m.trashed) return false;
+      if (force) return true;
+      final ov = _overlays[m.id];
+      return ov == null || !ov.smartScanned;
+    }).toList();
+
+    if (targets.isEmpty) return;
+
+    _stopSmartRequested = false;
+    isScanningCategories = true;
+    smartDone = 0;
+    smartTotal = targets.length;
+    smartFailedCount = 0;
+    lastSmartError = null;
+    notifyListeners();
+
+    var dirty = false;
+    for (final m in targets) {
+      if (_analysisCancelRequested || _stopSmartRequested) break;
+      final ov = _overlayFor(m.id);
+      final res = await _smartScanner.analyzeMedia(m, videoFrameUs: ov.bestVideoFrameUs);
+      if (res.failed) {
+        smartFailedCount++;
+        lastSmartError = res.errorMessage;
+      } else {
+        ov.smartScanned = true;
+        ov.smartCategories = List<String>.from(res.categories);
+        m.smartScanned = true;
+        m.smartCategories
+          ..clear()
+          ..addAll(res.categories);
+        dirty = true;
+      }
+      smartDone++;
+      if (smartDone % 3 == 0 || smartDone == smartTotal) {
+        notifyListeners();
+        if (dirty && (smartDone % 6 == 0 || smartDone == smartTotal)) {
+          await _persist();
+          dirty = false;
+        }
+      }
+      // Small yield keeps UI responsive and battery draw gentle
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
+
+    if (dirty) await _persist();
+    isScanningCategories = false;
+    _stopSmartRequested = false;
+    notifyListeners();
+  }
+
+  Future<SmartScanResult> rescanSingleSmartCategory(String mediaId) async {
+    final m = mediaById(mediaId);
+    if (m == null) return const SmartScanResult(categories: []);
+    final ov = _overlayFor(m.id);
+    final res = await _smartScanner.analyzeMedia(m, videoFrameUs: ov.bestVideoFrameUs);
+    if (!res.failed) {
+      ov.smartScanned = true;
+      ov.smartCategories = List<String>.from(res.categories);
+      m.smartScanned = true;
+      m.smartCategories
+        ..clear()
+        ..addAll(res.categories);
+      await _persist();
+      notifyListeners();
+    } else {
+      lastSmartError = res.errorMessage;
+      notifyListeners();
+    }
+    return res;
+  }
+
+  void toggleSmartCategoryOnMedia(String mediaId, String categoryId, bool enabled) {
+    final m = mediaById(mediaId);
+    if (m == null) return;
+    pushHistory('Update category');
+    if (enabled) {
+      if (!m.smartCategories.contains(categoryId)) m.smartCategories.add(categoryId);
+    } else {
+      m.smartCategories.remove(categoryId);
+    }
+    final ov = _overlayFor(mediaId);
+    ov.smartScanned = true;
+    m.smartScanned = true;
+    ov.smartCategories = List<String>.from(m.smartCategories);
+    _persist();
+    notifyListeners();
   }
 
   /// Resolves real GPS coordinates (`latlngAsync` + EXIF fallback) & city names for unscanned items.
@@ -1103,6 +1234,35 @@ class GalleryStore extends ChangeNotifier {
 
   List<PersonCluster> get hiddenPeople => people.where((p) => p.hidden).toList();
 
+  List<GalleryMedia> itemsForSmartCategory(String categoryId) {
+    final list = activeItems.where((m) => m.smartCategories.contains(categoryId)).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return list;
+  }
+
+  List<SmartCategorySummary> get smartCategorySummaries {
+    final byCat = <String, List<GalleryMedia>>{};
+    for (final m in activeItems) {
+      for (final cid in m.smartCategories) {
+        if (SmartCategoryCatalog.byId(cid) == null) continue;
+        byCat.putIfAbsent(cid, () => []).add(m);
+      }
+    }
+    final list = <SmartCategorySummary>[];
+    for (final meta in SmartCategoryCatalog.all) {
+      final matches = byCat[meta.id];
+      if (matches == null || matches.isEmpty) continue;
+      matches.sort((a, b) => b.date.compareTo(a.date));
+      list.add(SmartCategorySummary(
+        meta: meta,
+        count: matches.length,
+        cover: matches.first,
+      ));
+    }
+    list.sort((a, b) => b.count.compareTo(a.count));
+    return list;
+  }
+
   List<CitySummary> get citySummaries {
     final map = <String, List<GalleryMedia>>{};
     for (final m in activeItems) {
@@ -1222,6 +1382,9 @@ class GalleryStore extends ChangeNotifier {
     if (f.category != null) {
       list = list.where((m) => m.category.toLowerCase() == f.category!.toLowerCase()).toList();
     }
+    if (f.smartCategory != null) {
+      list = list.where((m) => m.smartCategories.contains(f.smartCategory)).toList();
+    }
     if (f.orientation != null) {
       list = list.where((m) => m.orientation.toLowerCase() == f.orientation!.toLowerCase()).toList();
     }
@@ -1243,10 +1406,14 @@ class GalleryStore extends ChangeNotifier {
       final terms = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
       list = list.where((m) {
         final names = m.personIds.map((pid) => personById(pid)?.name ?? '').join(' ');
+        final smartLabels = m.smartCategories
+            .map((cid) => '${SmartCategoryCatalog.labelFor(cid)} ${SmartCategoryCatalog.shortLabelFor(cid)} $cid')
+            .join(' ');
         final hay = [
           m.title,
           m.isVideo ? 'video clip movie' : 'photo image',
           m.category,
+          smartLabels,
           m.peopleGroupLabel,
           if (m.hasSmilingFace) 'smiling smile happy',
           m.deviceAlbum,
